@@ -1,44 +1,33 @@
-# Personal Agent Kit
+# 个人项目工作台
 
-用一份计划和一个本地任务簿管理合作。助手能找到可做的事，交接时可以核对提交、验收和未完项。需要 Python 3.11 以上。只有绑定代码提交时才使用 Git。
+[跑一次完整示例](GUIDE.md) · [分工和验收](ROLES.md) · [管理草稿队列](WORKER.md) · [个人知识库](https://github.com/wdx9413/personal-brain)
 
-## 跑一次试讲
+## 今天从哪里继续
 
-在仓库根目录运行。下面的动作只演示记录流程，不会向任何人发邀请。
+| 我想做什么 | 在仓库根目录运行 | 重点看什么 |
+| --- | --- | --- |
+| 排一下阅读顺序 | `python3 -I plan.py < examples/reading.json` | 能直接开始的事和前置条件 |
+| 接着做昨天的项目 | `python3 flow.py handoff` | 谁已领取、哪些成果等验收、什么仍暂停 |
+| 查一份稿子 | `python3 -I worker.py list` | 找到编号，再用 `show 编号` 阅读 |
+| 看模型用了多少 | `python3 -I worker.py report` | 近一天启动次数、已知用量、缺报 |
+| 暂停新请求 | `python3 -I worker.py pause` | 已发送的请求仍可能消耗额度 |
 
-```sh
-python3 flow.py init examples/workshop.json
-python3 flow.py start 备课 --by author
-python3 flow.py submit 备课 --by author --note '课件已整理' --tokens 180
-python3 flow.py start 试讲 --by author
-python3 flow.py submit 试讲 --by author --note '十分钟内讲完，附一题练习' --tokens 120
-python3 flow.py handoff
-python3 flow.py accept 试讲 --by listener --at 4 --note '练习能独立完成'
-python3 flow.py report
-```
+第一次使用需要 Python 3.11 或更新版本。第一行可以直接试。接手项目之前，先按[操作指南](GUIDE.md)初始化任务簿。最后三项用于已经启用的个人草稿队列。
 
-此时邀请听众仍处于暂停状态。本人确认范围后才能记录解除暂停。下次用 `python3 flow.py status` 接续，不用重新初始化。状态输出中的 sequence 是整份任务簿的序号，每次变更都会递增。示例中的 4 只适用于按上述步骤首次运行的记录。
+## 一个例子，准备十分钟读书会
 
-## 按自己的任务使用
+[这份计划](examples/workshop.json)把备课、试讲、邀请听众分开。试讲要由另一人验收，邀请默认暂停。
 
-- 复制 [计划样例](examples/workshop.json) 到 local。tasks 是任务到前置任务的映射，review 列出要独立验收的任务，paused 列出暂时不做的任务。所有列表只能引用已有任务。
-- 每件事使用独立任务簿，例如 `python3 flow.py --db local/course.sqlite init examples/workshop.json`。后续每条命令都带上同一个 --db 参数。默认位置是当前目录下的 local/tasks.sqlite。初始化拒绝覆盖已有任务簿。
-- `start` 领取就绪任务，`submit` 由原执行者记录结果。需要评审时，另一位参与者可用 `accept` 或 `reject`，必须提供 --at 和具体理由。退回后原执行者重新提交。普通任务提交后直接完成。
-- `pause` 和 `resume` 都需要 --by 和 --note。暂停保留已有工作及待验收结果。使用 --at 可以防止覆盖新的决定。
-- Git 交付在 submit 和 accept 都带上 `--repo 路径`。提交与验收时检查工作树干净、提交一致。第一次绑定的工作树路径在退回后仍然有效，重新提交不能省略或更换它。工具不执行代码、不合并、不发布。只对可信仓库使用。
-- `history` 查看带 UTC 时间的记录。`handoff` 输出可做任务、当前负责人、待验收证据、暂停项和未完项。提供给其他人前先人工检查正文。
-- 使用 [协作说明](ROLES.md) 分配职责。--by 是自报名称，不验证身份。共享机器上的数据库不提供权限隔离。暂停和验收记录不能代替实际授权。
+| 走到哪一步 | 现在可以做什么 | 为什么停在这里 |
+| --- | --- | --- |
+| 备课完成 | 领取试讲，计时并记录结果 | 课件齐全，仍要验证能否讲完 |
+| 试讲稿已交 | 让听众独立完成练习 | 讲者自己知道答案，容易漏掉题干缺失的条件 |
+| 练习通过 | 查看报告，由本人决定是否继续 | 验收只覆盖试讲，工具不会联系听众 |
 
-## 比较两次练习
+## 哪些东西值得保留
 
-在相同任务和评审条件下，只改一个做法。完成两份任务簿后运行 `python3 flow.py --db local/before.sqlite compare local/after.sqlite`。差值按后一次减前一次计算。先看返工和首验，再看消耗。first_pass 依次为首次通过数和已完成独立验收数，分母为零时无结论。每次提交的 --tokens 只填该轮新增用量，缺报时只列已知小计，总量差值留空。可比性仍需人工核对，工具不会自动套用实验结果。
+- **任务簿**留计划、依赖、提交、退回理由和验收证据。想试新方法时，保留两份可比的记录。[比较两次练习](GUIDE.md#比较两次练习)
+- **草稿队列**留明确派给模型的输入、结果、人工决定和用量。接受草稿后，仍要单独交给项目验收。[查看预算和暂停条件](WORKER.md)
+- **个人笔记**留以后还能用的判断和证据。手动挑选已接受的内容，再整理成自己的话。[在知识库首页读短答用量实测](https://github.com/wdx9413/personal-brain)
 
-仅做临时排程时可用 `python3 -I plan.py < examples/reading.json`。这条命令无持久化，输入字段是 tasks、done、paused。
-
-## 开发与隐私
-
-`python3 -m unittest` 运行测试。真实计划、任务簿和导出内容留在 local。只使用自己的数据库与真实目录，拒绝软链接路径。不要在命令参数里写凭据、私人原文或受限制资料。所有角色均可由人或本机助手承担，不需要安装平台插件或连接远端服务。
-
-## 自动派工与复盘
-
-在 Mac 登录后可运行[个人草稿队列](WORKER.md)。仅处理手动排入的内容。队列、原有任务簿和私人笔记彼此隔离。已确认的草稿可以手动交回任务簿，仍然需要独立验收。
+任务簿、队列和笔记分开保存。日常查阅、记录进度和验收都能在本机完成。只有主动排入队列的任务会交给模型处理。
