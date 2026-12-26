@@ -2,6 +2,19 @@
 
 [跑一次完整示例](GUIDE.md) · [分工和验收](ROLES.md) · [管理草稿队列](WORKER.md) · [个人知识库](https://github.com/wdx9413/personal-brain)
 
+这里管个人项目怎么做、谁验收、模型能用多少。值得反复阅读的结论放进 [Personal Brain](https://github.com/wdx9413/personal-brain)。两个工具可单独使用。
+
+## 改哪个文件
+
+| 想改变什么 | 修改入口 | 检查方式 |
+| --- | --- | --- |
+| 怎么排任务先后 | [plan.py](plan.py) 和 [阅读计划](examples/reading.json) | [排程测试](test_plan.py) |
+| 谁能送审，退回后怎样再交 | [flow.py](flow.py) 和 [试讲计划](examples/workshop.json) | [交付测试](test_flow.py) |
+| 哪些草稿允许发送、如何计量、何时暂停 | [worker.py](worker.py) | [队列测试](test_worker.py) |
+| Mac 如何定时运行 | [mac_service.py](mac_service.py) | [安装与暂停说明](WORKER.md) |
+
+示例只放虚构数据。任务簿和队列留在本机。修改仓库源码后，已安装的调度脚本仍是安装时的副本。
+
 ## 今天从哪里继续
 
 | 我想做什么 | 在仓库根目录运行 | 重点看什么 |
