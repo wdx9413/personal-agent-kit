@@ -216,12 +216,26 @@ def run(
         return status(state)
 
 
+def attach(db, queue, job, task, by, at):
+    from worker import export
+
+    text = export(queue, job)
+    state = run(db, "status")
+    require(task in state["review"] and at == state["sequence"])
+    return run(db, "submit", task, by, f"Draft {job}\n{text}", at=at)
+
+
 def cli():  # pragma: no cover
     parser = argparse.ArgumentParser(description="本地任务和验收记录")
     parser.add_argument("--db", type=Path, default=Path("local/tasks.sqlite"))
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("init").add_argument("file", type=Path)
     sub.add_parser("compare").add_argument("other", type=Path)
+    link = sub.add_parser("attach")
+    link.add_argument("task")
+    link.add_argument("job", type=int)
+    link.add_argument("--by", required=True)
+    link.add_argument("--at", type=int, required=True)
     for action in READS:
         sub.add_parser(action)
     for action in CHANGES:
@@ -236,6 +250,13 @@ def cli():  # pragma: no cover
         if action == "submit":
             cmd.add_argument("--tokens", type=int)
     args = vars(parser.parse_args())
+    if args["action"] == "attach":
+        import worker
+
+        args.pop("action")
+        with closing(worker.connect(worker.HOME)) as queue:
+            print(json.dumps(attach(queue=queue, **args), ensure_ascii=False))
+        return
     if "other" in args:
         print(json.dumps(compare(args["db"], args["other"]), indent=2))
         return
