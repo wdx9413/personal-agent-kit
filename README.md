@@ -1,23 +1,40 @@
 # Personal Agent Kit
 
-把一个个人项目拆成任务，让助手只看当前能做的事。计划保存在本地，工具从标准输入读取 JSON，只输出任务名。不会调用模型、联网、写文件或代替你执行任务。
+用一份计划和一个本地任务簿管理合作。助手能找到可做的事，交接时可以核对提交、验收和未完项。需要 Python 3.11 以上。只有绑定代码提交时才使用 Git。
 
-## 试一遍
+## 跑一次试讲
 
-使用 Python 3.11 或更高版本，无需安装依赖。
+在仓库根目录运行。下面的动作只演示记录流程，不会向任何人发邀请。
 
 ```sh
-python3 -I plan.py < examples/reading.json
+python3 flow.py init examples/workshop.json
+python3 flow.py start 备课 --by author
+python3 flow.py submit 备课 --by author --note '课件已整理' --tokens 180
+python3 flow.py start 试讲 --by author
+python3 flow.py submit 试讲 --by author --note '十分钟内讲完，附一题练习' --tokens 120
+python3 flow.py handoff
+python3 flow.py accept 试讲 --by listener --at 4 --note '练习能独立完成'
+python3 flow.py report
 ```
 
-示例会返回「整理摘记」和「画思维导图」。两项都完成后，分享仍然处于暂停状态。由你决定何时移出暂停列表。
+此时邀请听众仍处于暂停状态。本人确认范围后才能记录解除暂停。下次用 `python3 flow.py status` 接续，不用重新初始化。状态输出中的 sequence 是整份任务簿的序号，每次变更都会递增。示例中的 4 只适用于按上述步骤首次运行的记录。
 
-- `tasks` 将每个任务映射到它依赖的任务列表。
-- `done` 只填已经完成的任务。
-- `paused` 表示暂时搁置或等待本人决定的任务。
+## 按自己的任务使用
 
-结果为空时，查看是否仍有暂停项。进入可做列表不代表获准执行。循环依赖、未知任务和矛盾状态会报错。
+- 复制 [计划样例](examples/workshop.json) 到 local。tasks 是任务到前置任务的映射，review 列出要独立验收的任务，paused 列出暂时不做的任务。所有列表只能引用已有任务。
+- 每件事使用独立任务簿，例如 `python3 flow.py --db local/course.sqlite init examples/workshop.json`。后续每条命令都带上同一个 --db 参数。默认位置是当前目录下的 local/tasks.sqlite。初始化拒绝覆盖已有任务簿。
+- `start` 领取就绪任务，`submit` 由原执行者记录结果。需要评审时，另一位参与者可用 `accept` 或 `reject`，必须提供 --at 和具体理由。退回后原执行者重新提交。普通任务提交后直接完成。
+- `pause` 和 `resume` 都需要 --by 和 --note。暂停保留已有工作及待验收结果。使用 --at 可以防止覆盖新的决定。
+- Git 交付在 submit 和 accept 都带上 `--repo 路径`。提交与验收时检查工作树干净、提交一致。第一次绑定的工作树路径在退回后仍然有效，重新提交不能省略或更换它。工具不执行代码、不合并、不发布。只对可信仓库使用。
+- `history` 查看带 UTC 时间的记录。`handoff` 输出可做任务、当前负责人、待验收证据、暂停项和未完项。提供给其他人前先人工检查正文。
+- 使用 [协作说明](ROLES.md) 分配职责。--by 是自报名称，不验证身份。共享机器上的数据库不提供权限隔离。暂停和验收记录不能代替实际授权。
 
-## 本地开发
+## 比较两次练习
 
-运行 `python3 -m unittest`。真实计划放在已忽略的 local 目录，只提交虚构示例。接口、账号和平台适配由使用方独立管理。
+在相同任务和评审条件下，只改一个做法。完成两份任务簿后运行 `python3 flow.py --db local/before.sqlite compare local/after.sqlite`。差值按后一次减前一次计算。先看返工和首验，再看消耗。first_pass 依次为首次通过数和已完成独立验收数，分母为零时无结论。每次提交的 --tokens 只填该轮新增用量，缺报时只列已知小计，总量差值留空。可比性仍需人工核对，工具不会自动套用实验结果。
+
+仅做临时排程时可用 `python3 -I plan.py < examples/reading.json`。这条命令无持久化，输入字段是 tasks、done、paused。
+
+## 开发与隐私
+
+`python3 -m unittest` 运行测试。真实计划、任务簿和导出内容留在 local。只使用自己的数据库与真实目录，拒绝软链接路径。不要在命令参数里写凭据、私人原文或受限制资料。所有角色均可由人或本机助手承担，不需要安装平台插件或连接远端服务。
