@@ -1,2 +1,23 @@
-# personal-agent-kit
-A small, local-first toolkit for planning agent tasks and human checkpoints.
+# Personal Agent Kit
+
+把一个个人项目拆成任务，让助手只看当前能做的事。计划保存在本地，工具从标准输入读取 JSON，只输出任务名。不会调用模型、联网、写文件或代替你执行任务。
+
+## 试一遍
+
+使用 Python 3.11 或更高版本，无需安装依赖。
+
+```sh
+python3 -I plan.py < examples/reading.json
+```
+
+示例会返回「整理摘记」和「画思维导图」。两项都完成后，分享仍然处于暂停状态。由你决定何时移出暂停列表。
+
+- `tasks` 将每个任务映射到它依赖的任务列表。
+- `done` 只填已经完成的任务。
+- `paused` 表示暂时搁置或等待本人决定的任务。
+
+结果为空时，查看是否仍有暂停项。进入可做列表不代表获准执行。循环依赖、未知任务和矛盾状态会报错。
+
+## 本地开发
+
+运行 `python3 -m unittest`。真实计划放在已忽略的 local 目录，只提交虚构示例。接口、账号和平台适配由使用方独立管理。

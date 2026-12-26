@@ -1,0 +1,9 @@
+local/
+.env*
+*.pem
+*.key
+*.log
+__pycache__/
+.coverage*
+.ruff_cache/
+.DS_Store
