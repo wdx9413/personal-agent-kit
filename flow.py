@@ -3,16 +3,32 @@
 import argparse
 import hashlib
 import json
+import re
 import sqlite3
+import stat
 import subprocess
 import sys
-from contextlib import closing
+from collections import Counter
+from contextlib import closing, contextmanager
+from graphlib import TopologicalSorter
 from pathlib import Path
 
 from plan import next_tasks
 
 READS = ("status", "report", "history", "handoff")
-CHANGES = ("start", "submit", "pause", "resume", "accept", "reject")
+DECISIONS = ("accept", "reject", "reopen")
+CHANGES = ("start", "submit", "pause", "resume", *DECISIONS)
+INCOMPLETE = re.compile(
+    r"未(?:能|经)?验证|待验证|无法验证|受阻"
+    r"|(?<![无非不])(?<!没有)(?<!解除)阻塞(?!已解除|已解决)"
+    r"|(?:(?:验收|验证|复验|测试)(?:未通过|不通过|失败)|未通过(?:验收|验证|复验|测试))(?=$|[\s，。；：！,.;:!])"
+    r"|\b(?:unverified|not\s+verified|(?<!not )blocked|(?:tests?|verification)\s+failed)\b",
+    re.IGNORECASE,
+)
+
+
+class NeedsPause(ValueError):
+    pass
 
 
 def require(condition):
@@ -64,15 +80,48 @@ def status(state):
     return dict(state, ready=[key for key in ready if key not in state["working"]])
 
 
-def change(s, action, key, by, note, at, repo, tokens):
-    require(action in CHANGES and key in s["tasks"] and key not in s["done"])
-    require(
-        isinstance(by, str)
-        and by.strip()
-        and (action == "start" or note and note.strip())
-    )
-    require(by == by.strip() and by.isprintable())
-    require(at is None or at == s["sequence"])
+def _reopen(s, key, events):
+    affected = {key}
+    for task in TopologicalSorter(s["tasks"]).static_order():
+        if affected.intersection(s["tasks"][task]):
+            affected.add(task)
+    invalidated = [t for t in (*s["done"], *s["pending"]) if t in affected]
+    # Restoring submitters keeps the original implementers out of independent review.
+    owners = {e["task"]: e["by"] for e in events if e["action"] == "submit"}
+    require(owners.keys() >= set(invalidated))
+    s["done"] = [t for t in s["done"] if t not in affected]
+    for task in invalidated:
+        s["pending"].pop(task, None)
+        s["working"][task] = owners[task]
+    return invalidated
+
+
+COUNTS = ("minutes", "wrong", "missed")
+CATEGORIES = {
+    "reuse": ("helpful", "neutral", "misleading", "unknown"),
+    "cause": ("target", "requirement", "evidence", "execution", "handoff", "other"),
+}
+
+
+def check_metrics(metrics: dict) -> None:
+    require(isinstance(metrics, dict) and metrics)
+    for key, value in metrics.items():
+        if key in COUNTS:
+            require(type(value) is int and value >= 0)
+        else:
+            require(key in CATEGORIES and value in CATEGORIES[key])
+
+
+def change(s, action, key, by, note, at, repo, tokens, *, events=(), metrics=None):
+    require(action in CHANGES and key in s["tasks"])
+    require((key in s["done"]) == (action == "reopen"))
+    require(isinstance(by, str) and by and by == by.strip() and by.isprintable())
+    require(action == "start" or (isinstance(note, str) and note.strip()))
+    require(at is not None or action not in DECISIONS)
+    require(at is None or (type(at) is int and at == s["sequence"]))
+    completing = action == "accept" or (action == "submit" and key not in s["review"])
+    if completing and INCOMPLETE.search(note):
+        raise NeedsPause("结果未通过、未验证或受阻。验收退回用 reject，暂时受阻用 pause")
     if repo is not None:
         require(action in ("submit", "accept") and str(repo).strip())
         mark = hashlib.sha256(str(Path(repo).resolve(strict=True)).encode()).hexdigest()
@@ -86,7 +135,14 @@ def change(s, action, key, by, note, at, repo, tokens):
     working = s["working"]
     paused = s["paused"]
     sha = None
-    if action == "resume":
+    extra = {}
+    if metrics is not None:
+        require(action == "accept")
+        check_metrics(metrics)
+        extra["metrics"] = metrics
+    if action == "reopen":
+        extra["invalidated"] = _reopen(s, key, events)
+    elif action == "resume":
         require(key in paused)
         paused.remove(key)
     else:
@@ -98,6 +154,7 @@ def change(s, action, key, by, note, at, repo, tokens):
             working[key] = by
         elif action == "submit":
             require(working.get(key) == by and key not in pending)
+            require(set(s["tasks"][key]).issubset(s["done"]))
             sha = revision(repo) if repo else None
             if key in s["review"]:
                 pending[key] = {"evidence": note, "commit": sha}
@@ -105,11 +162,7 @@ def change(s, action, key, by, note, at, repo, tokens):
                 del working[key]
                 s["done"].append(key)
         else:
-            require(
-                at is not None
-                and key in pending
-                and by.casefold() != working[key].casefold()
-            )
+            require(key in pending and by.casefold() != working[key].casefold())
             sha = pending.pop(key)["commit"]
             if action == "accept":
                 require((revision(repo) if repo else None) == sha)
@@ -124,17 +177,22 @@ def change(s, action, key, by, note, at, repo, tokens):
         "note": note,
         "commit": sha,
         "tokens": tokens,
+        **extra,
     }
 
 
 def summarize(state, events):
-    returned = {e["task"] for e in events if e["action"] == "reject"}
+    rejects = Counter(e["task"] for e in events if e["action"] == "reject")
     accepted = set(state["done"]) & set(state["review"])
+    approvals = Counter(e["task"] for e in events if e["action"] == "accept")
     costs = [e["tokens"] for e in events if e["action"] == "submit"]
     return {
         "complete": len(state["done"]) == len(state["tasks"]),
-        "returned": len(returned),
-        "first_pass": [len(accepted - returned), len(accepted)],
+        "returned": len(rejects),
+        "rejects": rejects.total(),
+        "first_pass": [
+            sum(approvals[t] == 1 and not rejects[t] for t in accepted), len(accepted)
+        ],
         "known_tokens": sum(c for c in costs if c is not None),
         "missing_tokens": costs.count(None),
     }
@@ -142,6 +200,19 @@ def summarize(state, events):
 
 def handoff(state, events):
     latest = {e["task"]: e for e in events}
+    submitted = {e["task"]: e["seq"] for e in events if e["action"] == "submit"}
+    done = set(state["done"])
+    remaining = [t for t in state["tasks"] if t not in done]
+
+    def next_action(task):
+        if task in state["paused"]:
+            return "resume"
+        if not done.issuperset(state["tasks"][task]):
+            return "wait"
+        if task in state["pending"]:
+            return "review"
+        return "submit" if task in state["working"] else "start"
+
     return {
         "sequence": state["sequence"],
         "ready": status(state)["ready"],
@@ -151,7 +222,13 @@ def handoff(state, events):
             {"task": task, "by": actor, "last": latest[task]}
             for task, actor in state["working"].items()
         ],
-        "remaining": [key for key in state["tasks"] if key not in state["done"]],
+        "remaining": remaining,
+        "completed": {
+            t: dict(latest[t], submit_seq=submitted[t]) for t in state["done"]
+        },
+        "last_reject": {e["task"]: e for e in events if e["action"] == "reject"},
+        "last_reopen": {e["task"]: e for e in events if e["action"] == "reopen"},
+        "next": {t: next_action(t) for t in remaining},
     }
 
 
@@ -171,6 +248,44 @@ def compare(left, right):
     }
 
 
+def _current(con):
+    row = con.execute("SELECT state FROM current").fetchone()
+    require(row is not None)
+    return json.loads(row[0])
+
+
+def _events(con):
+    rows = con.execute("SELECT event,recorded FROM log ORDER BY rowid")
+    return [dict(json.loads(event), utc=recorded) for event, recorded in rows]
+
+
+def check_path(db: Path) -> None:
+    for path in (*reversed(db.absolute().parents), db):
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        require(not stat.S_ISLNK(info.st_mode))
+        attributes = getattr(info, "st_file_attributes", 0)
+        require(not attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    require(not db.is_file() or db.stat().st_nlink == 1)
+
+
+@contextmanager
+def _reader(db):
+    check_path(db)
+    require(db.is_file())
+    with closing(sqlite3.connect(db.absolute().as_uri() + "?mode=ro", uri=True)) as con:
+        con.execute("BEGIN")
+        yield con
+
+
+def snapshot(db: Path) -> tuple[dict, list[dict]]:
+    """Read raw state and UTC history from one read-only SQLite transaction."""
+    with _reader(db) as con:
+        return _current(con), _events(con)
+
+
 def run(
     db,
     action,
@@ -182,12 +297,23 @@ def run(
     at=None,
     repo=None,
     tokens=None,
+    metrics=None,
 ):
-    require(not any(item.is_symlink() for item in db.absolute().parents))
+    if action == "status":
+        with _reader(db) as con:
+            return status(_current(con))
+    if action in READS:
+        state, rows = snapshot(db)
+        if action == "handoff":
+            return handoff(state, rows)
+        return rows if action == "history" else summarize(state, rows)
+
+    check_path(db)
     if action == "init":
         state = initial(plan)
         db.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    require(not db.is_symlink() and (action == "init" or db.is_file()))
+    else:
+        require(db.is_file())
     with closing(sqlite3.connect(db)) as con, con:
         con.execute("BEGIN IMMEDIATE")
         if action == "init":
@@ -198,21 +324,12 @@ def run(
             )
             con.execute("INSERT INTO current VALUES (?)", (json.dumps(state),))
         else:
-            state = json.loads(con.execute("SELECT state FROM current").fetchone()[0])
-            if action in ("history", "report", "handoff"):
-                rows = [
-                    dict(json.loads(e), utc=t)
-                    for e, t in con.execute(
-                        "SELECT event,recorded FROM log ORDER BY rowid"
-                    )
-                ]
-                if action == "handoff":
-                    return handoff(state, rows)
-                return rows if action == "history" else summarize(state, rows)
-            if action != "status":
-                event = change(state, action, task, by, note, at, repo, tokens)
-                con.execute("INSERT INTO log(event) VALUES (?)", (json.dumps(event),))
-                con.execute("UPDATE current SET state=?", (json.dumps(state),))
+            state = _current(con)
+            events = _events(con) if action == "reopen" else ()
+            event = change(state, action, task, by, note, at, repo, tokens,
+                           events=events, metrics=metrics)
+            con.execute("INSERT INTO log(event) VALUES (?)", (json.dumps(event),))
+            con.execute("UPDATE current SET state=?", (json.dumps(state),))
         return status(state)
 
 
@@ -242,14 +359,22 @@ def cli():  # pragma: no cover
         cmd = sub.add_parser(action)
         cmd.add_argument("task")
         cmd.add_argument("--by", required=True)
-        cmd.add_argument("--at", type=int, required=action in ("accept", "reject"))
+        cmd.add_argument("--at", type=int, required=action in DECISIONS)
         if action != "start":
             cmd.add_argument("--note", required=True)
         if action in ("submit", "accept"):
             cmd.add_argument("--repo")
         if action == "submit":
             cmd.add_argument("--tokens", type=int)
+        if action == "accept":
+            for name in COUNTS:
+                cmd.add_argument("--" + name, type=int)
+            for name, choices in CATEGORIES.items():
+                cmd.add_argument("--" + name, choices=choices)
     args = vars(parser.parse_args())
+    if args["action"] == "accept":
+        facts = {k: args.pop(k) for k in (*COUNTS, *CATEGORIES)}
+        args["metrics"] = {k: v for k, v in facts.items() if v is not None} or None
     if args["action"] == "attach":
         import worker
 
@@ -270,5 +395,7 @@ def cli():  # pragma: no cover
 if __name__ == "__main__":  # pragma: no cover
     try:
         cli()
+    except NeedsPause as error:
+        sys.exit(str(error))
     except (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError) as error:
         sys.exit(f"操作未完成，检查输入和本地记录。{type(error).__name__}")

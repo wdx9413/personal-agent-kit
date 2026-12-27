@@ -1,3 +1,5 @@
+import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -111,6 +113,45 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(report["formats"]["1"], {"accepted": 1, "returned": 1})
         self.assertNotIn("sample", str(report))
 
+    def test_report_separates_roles_reviews_and_missing_usage(self):
+        for day, decision in enumerate(("return", "return", "accept", "return")):
+            key = self.add()
+            w.tick(self.db, draft, day * w.DAY)
+            w.decide(self.db, key, decision)
+        now = 4 * w.DAY
+        key = w.enqueue(self.db, "write", "First", None)
+        w.tick(self.db, lambda *a: ("draft", None), now)
+        w.decide(self.db, key, "accept")
+        w.enqueue(self.db, "write", "Second", None)
+        self.assertEqual(w.tick(self.db, lambda *a: ("", 7), now + 1), "failed")
+        w.enqueue(self.db, "critique", "Third", None)
+        self.assertEqual(w.tick(self.db, lambda *a: ("draft", 0), now + 2), "review")
+        w.enqueue(self.db, "critique", "Fourth", None)
+        self.assertEqual(w.tick(self.db, lambda *a: ("", None), now + w.DAY), "failed")
+
+        report = w.stats(self.db, now + w.DAY)
+        self.assertEqual(report["formats"]["0"], {"accepted": 2, "returned": 2})
+        self.assertEqual((report["failed"], report["missing_tokens"]), (2, 2))
+        self.assertEqual(report["known_tokens"], 207)
+        self.assertEqual(report.get("failed_missing_tokens"), 1)
+        outline = report["by_role"]["outline"]
+        self.assertEqual((outline["reviewed"], outline["return_rate"]), (4, 3 / 4))
+        self.assertEqual(
+            outline["formats"]["0"],
+            {"accepted": 1, "returned": 2, "reviewed": 3, "return_rate": 2 / 3},
+        )
+        self.assertEqual(outline["formats"]["1"]["return_rate"], 1)
+        write = report["by_role"]["write"]
+        self.assertEqual((write["reviewed"], write["return_rate"]), (1, 0))
+        self.assertIsNone(write["formats"]["1"]["return_rate"])
+        self.assertEqual((write["failed"], write["missing_tokens"]), (1, 1))
+        self.assertEqual(write["failed_missing_tokens"], 0)
+        critique = report["by_role"]["critique"]
+        self.assertEqual((critique["review"], critique["failed"]), (1, 1))
+        self.assertEqual((critique["reviewed"], critique["missing_tokens"]), (0, 1))
+        self.assertEqual(critique["failed_missing_tokens"], 1)
+        self.assertIsNone(critique["return_rate"])
+
     def test_limit(self):
         n = self.add()
         self.add(after=n)
@@ -206,6 +247,60 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(w.tick(self.db, draft, 4 * w.DAY + 2), "review")
         self.assertEqual(w.list_jobs(self.db)[0]["id"], second)
         self.assertEqual(w.list_jobs(self.db)[0]["variant"], 0)
+
+    def tick_output(self, now):
+        with (
+            patch.object(w, "HOME", self.home),
+            patch.object(w.os, "umask"),
+            patch.object(w.time, "time", return_value=now),
+            patch.object(w.subprocess, "run", side_effect=AssertionError("model called")),
+            patch.object(w.sys, "argv", ["worker.py", "tick"]),
+            patch.object(w.sys, "stdout", io.StringIO()) as stdout,
+            patch.object(w.sys, "stderr", io.StringIO()) as stderr,
+        ):
+            w.cli()
+        return stdout.getvalue(), stderr.getvalue()
+
+    def test_trial_older_than_both_windows(self):
+        for day in range(3):
+            key = self.add()
+            w.tick(self.db, draft, day * w.DAY)
+            w.decide(self.db, key, "return")
+        trial = self.add("Private request")
+        w.tick(self.db, draft, 3 * w.DAY)
+        now = 11 * w.DAY
+        self.assertEqual(self.tick_output(now), ("idle\n", ""))
+        waiting = [self.add() for _ in range(50)]
+        other = w.enqueue(self.db, "write", "Unrelated request", None)
+        self.assertNotIn("waiting_for_trial", w.list_jobs(self.db)[0])
+        w.pause(self.db, True)
+        self.assertEqual(self.tick_output(now), ("paused\n", ""))
+        w.pause(self.db, False)
+        self.assertEqual(w.tick(self.db, draft, now), "review")
+        self.assertEqual(w.export(self.db, other, preview=True), "sample")
+        stdout, stderr = self.tick_output(now + 1)
+        self.assertEqual(stdout, "idle\n")
+        (report,) = w.reports(self.db).values()
+        self.assertEqual((report["attempts"], report["review"]), (1, 1))
+        self.assertEqual(report["by_role"]["outline"]["review"], 0)
+        self.assertEqual(
+            report.get("blockers"),
+            [{"id": trial, "role": "outline", "reason": "trial_review", "waiting": 50}],
+        )
+        self.assertEqual(json.loads(stderr), {"blockers": report["blockers"]})
+        recent = w.list_jobs(self.db)
+        self.assertEqual([r["id"] for r in recent], [other, *waiting[:0:-1]])
+        self.assertNotIn("waiting_for_trial", recent[0])
+        self.assertEqual(recent[1]["waiting_for_trial"], [trial])
+        for private in ("Private request", "Unrelated request", "sample"):
+            self.assertNotIn(private, str((recent, report, w.reports(self.db))))
+        with self.assertRaises(ValueError):
+            w.export(self.db, trial)
+        w.decide(self.db, trial, "accept")
+        self.assertEqual(w.stats(self.db, now + 2)["blockers"], [])
+        self.assertNotIn("waiting_for_trial", w.list_jobs(self.db)[1])
+        self.assertEqual(w.tick(self.db, draft, now + 2), "review")
+        self.assertEqual(w.export(self.db, waiting[0], preview=True), "sample")
 
     def test_legacy_store(self):
         self.db.execute("ALTER TABLE jobs DROP COLUMN decided")

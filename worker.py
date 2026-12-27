@@ -76,13 +76,30 @@ def enqueue(db, role, text, after):
         ).lastrowid
 
 
-def list_jobs(db):
+def trial_blockers(db):
+    # The role stays on hold until a decision, even outside both display windows.
     return [
+        dict(row)
+        for row in db.execute("""
+            SELECT t.id,t.role,'trial_review' AS reason,count(q.id) AS waiting
+            FROM jobs t LEFT JOIN jobs q ON q.role=t.role AND q.phase='queued'
+            WHERE t.phase='review' AND t.variant=1 GROUP BY t.id ORDER BY t.id
+        """)
+    ]
+
+
+def list_jobs(db):
+    recent = [
         dict(row)
         for row in db.execute(
             "SELECT id,role,phase,dependency,started,tokens,variant FROM jobs ORDER BY id DESC LIMIT 50"
         )
     ]
+    for trial in trial_blockers(db):
+        for job in recent:
+            if job["phase"] == "queued" and job["role"] == trial["role"]:
+                job.setdefault("waiting_for_trial", []).append(trial["id"])
+    return recent
 
 
 def pause(db, value):
@@ -107,15 +124,9 @@ def export(db, key, *, preview=False):
     return row["answer"]
 
 
-def stats(db, now):
-    rows = db.execute(
-        "SELECT phase,tokens,started,variant FROM jobs WHERE started>? ",
-        (now - 7 * DAY,),
-    ).fetchall()
+def tally(rows):
     return {
         "attempts": len(rows),
-        "calls_24h": sum(r["started"] > now - DAY for r in rows),
-        "tokens_24h": sum(r["tokens"] or 0 for r in rows if r["started"] > now - DAY),
         "formats": {
             str(v): {
                 key: sum(r["variant"] == v and r["phase"] == key for r in rows)
@@ -123,14 +134,42 @@ def stats(db, now):
             }
             for v in (0, 1)
         },
-        "next_format": {role: variant(db, role) for role in ROLES},
         "known_tokens": sum(row["tokens"] or 0 for row in rows),
         "missing_tokens": sum(row["tokens"] is None for row in rows),
-        "paused": bool(db.execute("SELECT paused FROM switches").fetchone()[0]),
+        "failed_missing_tokens": sum(
+            r["phase"] == "failed" and r["tokens"] is None for r in rows
+        ),
         **{
             name: sum(r["phase"] == name for r in rows)
             for name in ("failed", "accepted", "returned", "review")
         },
+    }
+
+
+def role_stats(rows):
+    totals = tally(rows)
+    for counts in (totals, *totals["formats"].values()):
+        reviewed = counts["accepted"] + counts["returned"]
+        counts["reviewed"] = reviewed
+        counts["return_rate"] = counts["returned"] / reviewed if reviewed else None
+    return totals
+
+
+def stats(db, now):
+    rows = db.execute(
+        "SELECT role,phase,tokens,started,variant FROM jobs WHERE started>?",
+        (now - 7 * DAY,),
+    ).fetchall()
+    return {
+        **tally(rows),
+        "calls_24h": sum(r["started"] > now - DAY for r in rows),
+        "tokens_24h": sum(r["tokens"] or 0 for r in rows if r["started"] > now - DAY),
+        "by_role": {
+            role: role_stats([r for r in rows if r["role"] == role]) for role in ROLES
+        },
+        "next_format": {role: variant(db, role) for role in ROLES},
+        "blockers": trial_blockers(db),
+        "paused": bool(db.execute("SELECT paused FROM switches").fetchone()[0]),
     }
 
 
@@ -352,8 +391,12 @@ def cli():  # pragma: no cover
                 print(export(db, a.id, preview=a.action == "show"))
             case "tick":
                 result = tick(db, codex, int(time.time()))
-                snapshot(db, int(time.time()), result)
+                report = snapshot(db, int(time.time()), result)
                 print(result)
+                if result == "idle":
+                    pending = [b for b in report["blockers"] if b["waiting"]]
+                    if pending:
+                        print(json.dumps({"blockers": pending}), file=sys.stderr)
             case "reports":
                 print(json.dumps(reports(db), indent=2))
             case "report":
