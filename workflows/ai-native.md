@@ -25,4 +25,4 @@
 4. **独立验收**。把原始要求和待验收提交交给另一位检查者。让他先写预期，再看实现。先按正常入口操作，再换顺序、取消、重复确认，重新打开查看两本书的状态。如果页面提示成功，重新打开却发现 A 在架，就把两步操作和结果一起交回研发。
 5. **决定是否交付**。通过后确认可合入的分支和发布范围。把可复现的反例留下。反复遇到选错对象时，再试[确认目标技能](../skills/confirm-target/SKILL.md)，按[复盘办法](../automation/review.md)决定是否长期保留。
 
-想了解每一步为什么这样安排，读[个人方法笔记](https://github.com/wdx9413/personal-brain），从首页的“AI Native 工作方法”进入 `topics/ai-native/README.md`。
+想了解每一步为什么这样安排，读[个人方法笔记](https://github.com/wdx9413/personal-brain)，从首页的“AI Native 工作方法”进入 `topics/ai-native/README.md`。
