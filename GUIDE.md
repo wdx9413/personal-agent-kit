@@ -31,7 +31,15 @@ python3 flow.py report
 
 ## 比较两次练习
 
-在相同任务和评审条件下，只改一个做法。完成两份任务簿后运行 `python3 flow.py --db local/before.sqlite compare local/after.sqlite`。差值按后一次减前一次计算。先看返工和首验，再看消耗。first_pass 依次为首次通过数和已完成独立验收数，分母为零时无结论。每次提交的 --tokens 只填该轮新增用量，缺报时只列已知小计，总量差值留空。可比性仍需人工核对，工具不会自动套用实验结果。
+两轮用相同任务和验收标准，每轮只改一个做法。完成两份任务簿后运行 `python3 flow.py --db local/before.sqlite compare local/after.sqlite`。差值按后一次减前一次计算。
+
+| 先看哪一项 | 怎么读 |
+| --- | --- |
+| `returned` | 有几项任务被退回过。同一项被退回两次也只算一项。要查每次退回的原因，看 `history` |
+| `first_pass` | 例如 `[2, 3]` 表示完成独立验收的三项中，两项一次通过。分母为零时还不能判断 |
+| 模型用量 | 提交时 `--tokens` 只记本轮新增用量。有漏报时只显示已知小计，总量差值留空 |
+
+先看哪些任务返工，再看节省了多少用量。如果第二次换了更简单的题，就不能把差异归功于新做法。工具不会自动采用新的流程。
 
 仅做临时排程时可用 `python3 -I plan.py < examples/reading.json`。这条命令无持久化，输入字段是 tasks、done、paused。
 
