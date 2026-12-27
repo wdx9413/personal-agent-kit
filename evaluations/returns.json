@@ -1,0 +1,10 @@
+[
+  {"name":"同名书只还 B","copies":["A","B"],"confirm":["B"],"events":["B"]},
+  {"name":"交换展示顺序","copies":["B","A"],"confirm":["B"],"events":["B"]},
+  {"name":"只给书名","copies":["A","B"],"confirm":[null],"events":[]},
+  {"name":"选中后取消","copies":["A","B"],"confirm":[],"events":[]},
+  {"name":"编号找不到","copies":["A","B"],"confirm":["C"],"events":[]},
+  {"name":"重复确认","copies":["A","B"],"confirm":["B","B"],"events":["B"]},
+  {"name":"编号重了","copies":["B","B"],"confirm":["B"],"events":[]},
+  {"name":"依次归还两本","copies":["A","B"],"confirm":["B","A"],"events":["B","A"]}
+]
