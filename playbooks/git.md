@@ -1,6 +1,6 @@
 # 给一次改动单独开工作树
 
-在目标仓库确认当前状态、远端和约定的开发分支。开发分支、测试分支和发布分支分开记，没有的留空。远端默认分支只能说明默认检出的分支。
+若 `craft-super-code` 或项目已有隔离工作树，先核对任务、路径、分支和起点，复用它，不再创建第二份。以下是手动操作示例。先确认当前状态、远端和约定的开发分支；远端默认分支只能说明默认检出的分支。
 
 ```sh
 git status --short --branch
@@ -8,11 +8,11 @@ git remote -v
 git branch -avv
 ```
 
-假设已经确认起点是远端的 personal-dev，且允许获取更新。在原仓库运行下面的命令。示例路径和分支名都要换成当前任务的值。
+假设已经确认起点是远端的 personal-dev，且允许获取更新。在原仓库逐条运行，任何一步失败就停，不要使用旧的 `FETCH_HEAD`。示例路径和分支名都要换成当前任务的值。
 
-```sh
-git fetch origin personal-dev &&
-git worktree add -b task/return-book ../book-return FETCH_HEAD &&
+```text
+git fetch origin personal-dev
+git worktree add -b task/return-book ../book-return FETCH_HEAD
 git -C ../book-return rev-parse HEAD
 ```
 

@@ -1,19 +1,20 @@
-# 项目 Agent 规则（Personal Agent Kit）
+# Personal Agent Kit：个人 AI Native 工作流程
 
-本仓库是个人项目的任务簿与草稿队列，适合个人改动的草稿、独立验收、模型用量跟踪。
+先按[工作流程](workflows/ai-native.md)确定目标、授权和验收。只问问题就直接答；单仓研发沿用项目流程，不强制建任务簿、启队列或拆角色。
 
-## 职责与边界
-- 任务簿（`flow.py`）与草稿队列（`worker.py`）只作本机记录，不自动发布、不跨机器同步，数据库不加密。
-- 小改动由一个人完成即可，不必按 `ROLES.md` 硬拆角色；涉及数据格式变更或多模块时，再请设计者列出选择。
-- `worker.py add --send` 会真正把文字发给模型服务，消耗额度，未经本人确认不得自动入队。
-- 验收必须由未参与实施的人完成，接受前必须读 `handoff` 并带上 `--at`；`-repo` 绑定后不可换路径。
+## 谁接手
 
-## 常用命令（跨平台）
-- `python flow.py init examples/workshop.json`  初始化示例任务簿（`local/` 下自建 `tasks.sqlite`，已入 gitignore）
-- `python flow.py status | handoff | report`       只读查询，任意目录
-- `python flow.py start <任务> --by <人> --note '...'` / `submit ... --tokens <数>` 记录进度
-- `python flow.py accept <任务> --by <人> --at <序号> --repo <工作树>` 独立验收（需另一人）
-- `python -I plan.py < examples/reading.json`     仅排序，不落库
-- `python practice.py`                            离线“还错书”练习，不联网、不花模型额度
+- 跨任务协调时，优先只记依赖、负责人、里程碑、证据位置和验收决定。`attach` 会保存草稿全文，`handoff` 和 `history` 可能包含正文，分享前先摘取必要摘要。代码、测试和评审留在目标项目；启用 `craft-super-code` 时由它组织研发交付。
+- 只在实际采纳项目经验后，按验证证据给 `craft-context` 反馈。个人判断由本人筛选后另记，不自动复制任务、对话或项目记忆到 `personal-brain`。
+- `worker.py add --send` 只入队；手动或定时 `tick` 才可能把文字发给模型并计费。已有调度时下一轮就可能发送，未经授权不入队、不启动。草稿接受不等于任务验收。
 
-Git 只用于提交源码，不执行合并/发布；跨会话接续前先核对 `handoff` 与授权。
+## 接续与验收
+
+在本仓根目录用 Python 3.11+。下文用 `python -X utf8`，macOS/Linux 可换成 `python3 -X utf8`。`flow.py` 和 `practice.py` 需要导入同目录模块，不加 `-I`。
+
+- 离线练习：`python -X utf8 practice.py`。单测：`python -X utf8 -m unittest`。练习只模拟验收，不能证明真实交付。
+- 接续已有任务簿：`python -X utf8 flow.py --db local/course.sqlite handoff`。先确认路径，后续命令沿用同一 `--db`；`status`、`report`、`history` 分别查询，不串成管道。
+- `start` 只领就绪任务；原执行者用 `submit --note` 记录结果。普通任务提交即完成；列入 `review` 的任务由未参与实施的验收者用 `accept` 或 `reject`，必须带最新 `--at` 和 `--note`。`--by` 是自报身份。
+- 绑定代码时，送审、重交和通过都用同一真实工作树的 `--repo`，核实干净状态和提交。序号或提交变化就重验。见[可执行示例](GUIDE.md)与[工作树手册](playbooks/git.md)。
+
+仓库公开。真实计划、数据库和导出只放本机，不能靠 `.gitignore` 代替审查。提交、合并、推送、发布和外发分别核对授权。
