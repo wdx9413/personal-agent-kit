@@ -1,0 +1,19 @@
+WORKER.md
+  s_eecfe9d348c628::t_352c6b628b8bda 7-11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.10",
+  "base_commit_sha": "350a0ed949d6da34ffbda5b74724696945f955a5",
+  "prompts": {},
+  "sessions": {
+    "s_eecfe9d348c628": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bafe-1ded-7ab0-86de-8fe1b07b3038",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "wdx9413 <33523012+wdx9413@users.noreply.github.com>"
+    }
+  }
+}
