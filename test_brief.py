@@ -86,7 +86,7 @@ class BriefTest(unittest.TestCase):
         self.assertEqual(rows[0]['reason'], '今天到期')
         self.assertEqual(rows[1]['unlocks'], 1)
 
-    def test_week_only_measures_current_accepted_revision(self):
+    def test_week_counts_current_accepted_revision(self):
         state = flow.initial({'tasks': {'a': [], 'b': [], 'c': []}, 'review': ['a','b','c']})
         state['done'] = ['a','b']
         rows = []
@@ -151,7 +151,7 @@ class BriefTest(unittest.TestCase):
         self.assertEqual(current['minutes']['measured'], 0)
         self.assertEqual(current['tokens_per_accepted'], 50)
 
-    def test_corrupt_book_stops_before_reporting_private_values(self):
+    def test_corrupt_book_hides_private_values(self):
         from contextlib import closing
         flow.run(self.db, 'init', plan={'tasks': {'edit': []}, 'review': ['edit']})
         flow.run(self.db, 'start', 'edit', 'writer')
@@ -170,7 +170,7 @@ class BriefTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 brief.sources(self.index, [self.db])
 
-    def test_snapshot_must_match_completion_and_pending_history(self):
+    def test_snapshot_matches_done_and_pending_history(self):
         flow.run(self.db, 'init', plan={'tasks': {'write': [], 'check': ['write']}, 'review': ['check']})
         flow.run(self.db, 'start', 'write', 'writer')
         flow.run(self.db, 'submit', 'write', 'writer', 'ready')

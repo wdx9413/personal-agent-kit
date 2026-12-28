@@ -46,7 +46,7 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(result["first_pass"], [0, 1])
         self.assertEqual(len(self.run_cmd("history")), 10)
 
-    def test_incomplete_result_does_not_unlock_dependents(self):
+    def test_incomplete_result_blocks_dependents(self):
         self.db = self.db.with_name("ordinary.db")
         self.run_cmd("init", plan={"tasks": PLAN["tasks"]})
         self.run_cmd("start", "draft", "writer")
@@ -79,7 +79,7 @@ class FlowTest(unittest.TestCase):
             self.run_cmd("submit", "share", "writer", "验证失败")
         self.assertEqual(self.run_cmd("report")["rejects"], 1)
 
-    def test_unverified_acceptance_keeps_pending_evidence(self):
+    def test_unverified_accept_keeps_pending_evidence(self):
         self.run_cmd("start", "draft", "writer")
         self.run_cmd("submit", "draft", "writer", "for review")
         with self.assertRaisesRegex(ValueError, "pause"):
@@ -91,7 +91,7 @@ class FlowTest(unittest.TestCase):
         self.run_cmd("resume", "draft", "reader", "可验收")
         self.run_cmd("accept", "draft", "reader", "阻塞已解除，复测通过", at=4)
 
-    def test_report_counts_rejections_and_first_review_separately(self):
+    def test_report_splits_rejections_and_first_reviews(self):
         self.run_cmd("start", "draft", "writer")
         for at in (2, 4):
             self.run_cmd("submit", "draft", "writer", "attempt", tokens=1)
@@ -137,7 +137,7 @@ class FlowTest(unittest.TestCase):
             self.run_cmd("pause", "draft", "owner", "late")
         self.assertEqual(len(self.run_cmd("history")), 3)
 
-    def test_reopen_requires_completed_version_and_preserves_review(self):
+    def test_reopen_needs_done_version_keeps_review(self):
         self.run_cmd("start", "draft", "writer")
         with patch("flow.revision", return_value="old"):
             self.run_cmd("submit", "draft", "writer", "proof", repo=".")
@@ -250,7 +250,7 @@ class FlowTest(unittest.TestCase):
                 self.run_cmd("accept", "draft", "reviewer", "ok", at=2, repo=".")
             self.run_cmd("accept", "draft", "reviewer", "ok", at=2, repo=".")
 
-    def test_handoff_keeps_reason_and_points_to_current_version(self):
+    def test_handoff_has_reason_and_current_version(self):
         self.assertEqual(
             self.run_cmd("handoff")["next"], {"draft": "start", "share": "resume"}
         )
@@ -304,7 +304,7 @@ class FlowTest(unittest.TestCase):
             self.run_cmd("submit", "draft", "writer", "proof", repo=".")
             self.run_cmd("accept", "draft", "tester", "checked", repo=".", at=4)
 
-    def test_snapshot_reads_only_committed_raw_state_and_utc_events(self):
+    def test_snapshot_reads_committed_state_and_utc(self):
         self.db = self.db.rename(self.db.with_name("任务 #1%.db"))
         state = self.run_cmd("start", "draft", "writer")
         del state["ready"]

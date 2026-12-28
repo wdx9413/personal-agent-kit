@@ -113,7 +113,7 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(report["formats"]["1"], {"accepted": 1, "returned": 1})
         self.assertNotIn("sample", str(report))
 
-    def test_report_separates_roles_reviews_and_missing_usage(self):
+    def test_report_splits_roles_reviews_missing_usage(self):
         for day, decision in enumerate(("return", "return", "accept", "return")):
             key = self.add()
             w.tick(self.db, draft, day * w.DAY)
@@ -253,7 +253,9 @@ class WorkerTest(unittest.TestCase):
             patch.object(w, "HOME", self.home),
             patch.object(w.os, "umask"),
             patch.object(w.time, "time", return_value=now),
-            patch.object(w.subprocess, "run", side_effect=AssertionError("model called")),
+            patch.object(
+                w.subprocess, "run", side_effect=AssertionError("model called")
+            ),
             patch.object(w.sys, "argv", ["worker.py", "tick"]),
             patch.object(w.sys, "stdout", io.StringIO()) as stdout,
             patch.object(w.sys, "stderr", io.StringIO()) as stderr,
@@ -321,3 +323,84 @@ class WorkerTest(unittest.TestCase):
                 return_value=CompletedProcess([], code, stdout=event),
             ):
                 self.assertEqual(w.codex("role", "task"), ("", 30000))
+
+
+class ProviderTest(unittest.TestCase):
+    def test_isolated_queue(self):
+        self.assertEqual(w.queue_for("codex"), (w.HOME, w.codex))
+        self.assertEqual(w.queue_for("claude"), (w.HOME / "claude", w.claude))
+        with self.assertRaises(ValueError):
+            w.queue_for("other")
+
+    @patch("worker.subprocess.run")
+    def test_no_tools_or_fallback(self, run):
+        result = run.return_value
+        result.returncode = 0
+        result.stdout = json.dumps(
+            {
+                "is_error": False,
+                "result": "draft",
+                "usage": {
+                    "input_tokens": 10,
+                    "output_tokens": 5,
+                    "cache_read_input_tokens": 4,
+                },
+            }
+        )
+        self.assertEqual(w.claude("outline", "sample task"), ("draft", 19))
+        cmd = run.call_args.args[0]
+        self.assertEqual(cmd[cmd.index("--tools") + 1], "")
+        self.assertIn("--safe-mode", cmd)
+        self.assertIn("--strict-mcp-config", cmd)
+        self.assertNotIn("sample task", cmd)
+        self.assertIn("sample task", run.call_args.kwargs["input"])
+        result.stdout = (
+            '{"is_error":false,"result":"draft","usage":{"input_tokens":true}}'
+        )
+        self.assertEqual(w.claude("role", "test"), ("draft", None))
+        result.stdout = "{}"
+        self.assertEqual(w.claude("role", "test"), ("", None))
+        result.returncode = 1
+        self.assertEqual(w.claude("role", "test"), ("", None))
+        result.stdout = "[]"
+        with self.assertRaises(ValueError):
+            w.claude("role", "test")
+
+    def test_attach_same_id(self):
+        import flow
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(w, "HOME", Path(tmp).resolve()),
+        ):
+            for engine in ("codex", "claude"):
+                queue = w.connect(w.queue_for(engine)[0])
+                self.addCleanup(queue.close)
+                job = w.enqueue(queue, "write", "practice", None)
+                self.assertEqual(job, 1)
+                w.tick(queue, lambda *a, name=engine: (name + " note", 10), 50)
+                w.decide(queue, job, "accept")
+            db = w.HOME / "tasks.sqlite"
+            flow.run(db, "init", plan={"tasks": {"edit": []}, "review": ["edit"]})
+            flow.run(db, "start", "edit", "writer")
+            args = [
+                "flow.py",
+                "--db",
+                str(db),
+                "attach",
+                "edit",
+                "1",
+                "--by",
+                "writer",
+                "--at",
+                "1",
+            ]
+            with patch("sys.argv", args), self.assertRaises(ValueError):
+                flow.cli()
+            with (
+                patch("sys.argv", args + ["--engine", "claude"]),
+                patch("sys.stdout", new_callable=io.StringIO) as out,
+            ):
+                flow.cli()
+                self.assertIn("claude note", out.getvalue())
+                self.assertNotIn("codex note", out.getvalue())

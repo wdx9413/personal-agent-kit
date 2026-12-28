@@ -4,6 +4,12 @@
 
 下文以 macOS 和已登录的 Codex CLI 为例，定时安装只支持 macOS。适配器使用 `--ignore-user-config`，不能假设沿用日常网关；其他系统须先核对可执行文件、数据目录、认证和实际接收方。无法确认时不要入队，直接用本机[任务簿](GUIDE.md)。
 
+## 选择草稿队列
+
+默认 Codex 沿用原队列。Claude 使用单独的本机目录、任务编号、暂停开关和额度。每个队列独立执行 24 小时 3 次和 30000 Token 的限制，两者合计可能更高。缺少可靠用量时按原规则保守计费。不会自动切换服务。只在确认目标 CLI、接收方、费用和可外发文字后使用。
+
+用 `python3 -I worker.py --engine claude list` 查看 Claude 队列。入队、执行、接受草稿时都用同一个 `--engine`。当前定时安装只运行默认队列。Claude 需手动 tick，依赖支持 safe-mode 和空工具列表的 CLI。Antigravity 可以接续工作区，未接入无人值守草稿。两个队列都有数据库时，attach 必须明确引擎。
+
 ## 草稿没来，先查这几项
 
 `idle` 表示本轮没有可派的任务，队列里仍可能有任务在等。先用下面两个命令排查。它们都不会派工，直接运行 `tick` 则可能发起新请求。
@@ -41,7 +47,7 @@ python3 -I worker.py report
 
 ```sh
 python3 -X utf8 flow.py --db local/course.sqlite handoff
-python3 -X utf8 flow.py --db local/course.sqlite attach 试讲 1 --by author --at 3
+python3 -X utf8 flow.py --db local/course.sqlite attach 试讲 1 --engine codex --by author --at 3
 ```
 
 ## 运行方式

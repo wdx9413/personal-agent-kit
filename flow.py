@@ -333,13 +333,13 @@ def run(
         return status(state)
 
 
-def attach(db, queue, job, task, by, at):
+def attach(db, queue, job, task, by, at, engine="codex"):
     from worker import export
 
     text = export(queue, job)
     state = run(db, "status")
     require(task in state["review"] and at == state["sequence"])
-    return run(db, "submit", task, by, f"Draft {job}\n{text}", at=at)
+    return run(db, "submit", task, by, f"Draft {engine} #{job}\n{text}", at=at)
 
 
 def cli():  # pragma: no cover
@@ -351,6 +351,7 @@ def cli():  # pragma: no cover
     link = sub.add_parser("attach")
     link.add_argument("task")
     link.add_argument("job", type=int)
+    link.add_argument("--engine", choices=("codex", "claude"))
     link.add_argument("--by", required=True)
     link.add_argument("--at", type=int, required=True)
     for action in READS:
@@ -379,7 +380,11 @@ def cli():  # pragma: no cover
         import worker
 
         args.pop("action")
-        with closing(worker.connect(worker.HOME)) as queue:
+        if args["engine"] is None:
+            require(not (worker.HOME / "claude" / "queue.sqlite").exists())
+            args["engine"] = "codex"
+        home, _ = worker.queue_for(args["engine"])
+        with closing(worker.connect(home)) as queue:
             print(json.dumps(attach(queue=queue, **args), ensure_ascii=False))
         return
     if "other" in args:

@@ -57,11 +57,19 @@
 3. **按原要求验收。** 需要独立验收时，检查者先写预期再看实现，核对版本和实际入口。已有同一版本、同一验收项的独立 QA 证据可复用，不假扮第二位验收者。若页面显示 B 已归还，重开后 A 却在架，把复现步骤退回原任务；提交或序号变化后重新核对。
 4. **分别决定交付和发布。** 任务簿记录验收决定，不执行发布。会话结束、`handed_off` 或接受草稿都不等于验收通过。通过也不自动授权合并、推送或发布。换会话时先查原记录，确认待办、暂停项和上次验证版本。
 
+## 从任意客户端接续
+
+先定位任务所在目录和原任务标识。用 `craft-ctx search 关键词 --history` 查项目线索。按需在 personal-brain 运行 `python3 -I notes.py library 关键词`，在本仓运行 `python3 brief.py today --json` 查看已登记任务。需要转移受管工作树时，用 `craft-handoff rollover --host antigravity --from-session 当前会话ID --json`，目标可换 codex 或 claude。只列实际参与的仓库。新会话按清单指定的同一入口核对和接管，带 readOnlyLease 的子仓只读。接管不扩大授权。
+
+## 工作、阅读和试验结束后
+
+由当前助手提炼，交给 Craft Context 统一分类和复查。一次工作可以生成多项候选，例如借阅状态规则属于知识，重复提交时的核验方法属于经验，选择保留回执的原因属于决策档案。记忆记录有依据的个人约定。只读咨询时只在答复里给建议。允许保存时先预览 `craft-ctx collect`，再用相同输入加 `--apply` 写本机草稿。实际项目仍维护代码、验收和任务状态。禁止从任务簿或聊天批量导出到个人库。
+
 ## 验完以后，经验去哪里
 
 - **项目里能复现的错**：在项目里留下回归测试。复用旧经验时按下面的步骤核对。没有对应经验也可以直接完成任务。
 - **个人以后还会用的判断**：先去 `personal-brain` 查 `python -X utf8 -I notes.py library 关键词` 和 `python -X utf8 -I notes.py --root notes review-queue`。到期判断先核实，试验只当假设。只把有权分享的通用结论手动改写成[个人草稿](https://github.com/wdx9413/personal-brain/blob/main/GUIDE.md#从本机草稿到正式笔记)。例如“同名时不要按排序猜测目标”，不带项目数据。本人核准后才可公开。
-- **下一次遇到相似任务**：可把[个人判断](https://github.com/wdx9413/personal-brain/blob/main/notes/memory.md)改成当前反例。比如移动第二份同名文件后，第一份必须保持原样。反复出错再试[确认目标技能](../skills/confirm-target/SKILL.md)，按[复盘办法](../automation/review.md)决定是否保留。
+- **下一次遇到相似任务**：可把[个人判断](https://github.com/wdx9413/personal-brain) 中的 `notes/memory.md` 改成当前反例。比如移动第二份同名文件后，第一份必须保持原样。反复出错再试[确认目标技能](../skills/confirm-target/SKILL.md)，按[复盘办法](../automation/review.md)决定是否保留。
 
 ## 项目经验怎样复验
 
