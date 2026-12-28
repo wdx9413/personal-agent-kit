@@ -296,13 +296,27 @@ def draft_prompt(instruction, text):
     )
 
 
-def claude(instruction, text):
+SCAN_MODEL = "glm-5.4"
+
+
+def claude(instruction, text, *, scan=False):
+    options = []
+    if scan:
+        settings = json.loads((Path.home() / ".claude" / "settings.json").read_text())
+        check(isinstance(settings, dict) and isinstance(settings.get("env"), dict))
+        route = settings["env"].get("ANTHROPIC_BASE_URL", "")
+        check(isinstance(route, str) and re.fullmatch(r"http://127[.]0[.]0[.]1:[0-9]+(?:/[^?#]*)?", route))
+        check(os.environ.get("ANTHROPIC_BASE_URL", route) == route)
+        options = ["--model", SCAN_MODEL, "--setting-sources", "user",
+                   "--system-prompt", "只分析给出的统计数字。用中文给出一条可验证的建议，不推测缺失事实。"]
+
     with tempfile.TemporaryDirectory() as tmp:
         result = subprocess.run(
             [
                 "claude",
                 "--print",
                 "--safe-mode",
+                *options,
                 "--no-session-persistence",
                 "--tools",
                 "",
@@ -315,12 +329,16 @@ def claude(instruction, text):
             check=False,
             cwd=tmp,
             input=draft_prompt(instruction, text),
+            env={**os.environ, "CLAUDE_CODE_MAX_RETRIES": "0", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
             encoding="utf8",
             capture_output=True,
             timeout=TIMEOUT,
         )
     reply = json.loads(result.stdout)
     check(isinstance(reply, dict))
+    if scan:
+        usage_by_model = reply.get("modelUsage")
+        check(isinstance(usage_by_model, dict) and set(usage_by_model) == {SCAN_MODEL})
     usage = reply.get("usage")
     count = None
     if isinstance(usage, dict):
@@ -422,6 +440,7 @@ def cli():  # pragma: no cover
     os.umask(0o077)
     parser = argparse.ArgumentParser(description="本机草稿队列")
     parser.add_argument("--engine", choices=("codex", "claude"), default="codex")
+    parser.add_argument("--scheduled", action="store_true")
     commands = parser.add_subparsers(dest="action", required=True)
     add = commands.add_parser("add")
     add.add_argument("role", choices=ROLES)
@@ -432,6 +451,10 @@ def cli():  # pragma: no cover
     for command in ("accept", "return", "cancel", "show", "export"):
         commands.add_parser(command).add_argument("id", type=int)
     a = parser.parse_args()
+    if a.scheduled:
+        now = time.localtime()
+        if now.tm_wday >= 5 or now.tm_hour not in range(10, 19, 2):
+            return
     home, generate = queue_for(a.engine)
     with closing(connect(home)) as db:
         match a.action:

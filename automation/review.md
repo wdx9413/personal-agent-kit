@@ -36,3 +36,24 @@
 - 如果仍会选错，保留失败例子，撤下候选规则。如果只在同名时有帮助，就缩小触发条件。由本人决定是否启用，下一轮继续检查新例子。
 
 这个流程只提供操作方法。阅读本文或运行离线练习都不会安装定时任务、修改技能配置或自动发布。
+
+## 让 Mac 定时生成本机简报
+
+先登记 `local/brief.json`，再运行 `python3 brief.py today` 核对任务来源。个人任务簿只保存必要的任务名、依赖和验收记录。公司原文、账号和日志留在原系统。
+
+- 首次用 `python3 -I mac_service.py install-brief` 安装。服务按本机时间周一至周五 10 点至 18 点，每个整点读取清单，生成 `local/brief-latest.json`。休眠或退出登录会中断刷新。快照含任务名，只供本机查看。
+- 修改简报代码后，用安装时的 Python 运行 `python3 -I mac_service.py update-brief`。它核对原配置并更新固定副本，下次调度生效。需要立即刷新时用 `python3 brief.py refresh`，这只证明手动生成成功。
+- 运行 `python3 brief.py health` 对比快照和实时查询。只有 `ready` 返回成功。`changed` 表示内容已变化，`stale` 表示快照超过两小时或时间异常。清单缺失、快照损坏或来源不可读时，先查原任务簿和服务状态，不能据此判断没有任务。
+- 用 `launchctl print gui/$(id -u)/local.personal-agent-kit.brief` 查运行次数和退出码。停止调度用 `launchctl bootout gui/$(id -u)/local.personal-agent-kit.brief`，恢复用 `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.personal-agent-kit.brief.plist`。
+
+复盘把普通完成和独立验收分开。普通完成只数近七天提交且当前仍完成的免审任务。重开后不计。首验通过率只看独立验收，有效样本为零时显示暂无样本。普通简报只在本机生成，不领取任务、调用模型或发布笔记。
+
+## 可选的进度扫描
+
+仅在本人允许将汇总数字发给指定模型时，安装简报服务加 `--scan`，例如 `python3 -I mac_service.py install-brief --scan`。更新已开启扫描的副本时用 `python3 -I mac_service.py update-brief --scan`。配置不匹配会停止更新。安装不自动开启已有服务的扫描。
+
+工作日 10、12、14、16、18 点检查统计变化。仅将待决定或验收、受阻、暂停、可推进、七日普通完成、独立验收、退回和首验通过数量交给 `claude --model glm-5.4`。周五 18 点用七日复盘代替普通扫描，另加用时、错误、遗漏和用量的总数及样本量。任务名、正文、路径和模型队列都不发送。缺少样本不代表数值为零。
+
+- 数字未变或全部为零时跳过普通扫描。模型不可用时本轮结束，不追发相同的数据，不切换模型。普通简报照常生成。关闭电脑时错过的时段不逐次补跑。
+- 在 `local/scan-latest.json` 和 `local/scan-week.json` 查看最近一次进度和周复盘结果。先核对时段、统计和状态。只有 `ready` 有建议，`empty` 表示没有统计活动，`unavailable` 表示本轮没有可用结果。建议只供本人参考，不能授权操作。
+- 手动运行 `python3 brief.py today`、`week`、`health` 或不带 `--scan` 的 `refresh` 均不调用模型。模型扫描使用本机 Claude 用户设置中的回环代理。实际计费与额度以模型服务回执为准。

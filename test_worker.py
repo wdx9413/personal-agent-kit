@@ -190,7 +190,7 @@ class WorkerTest(unittest.TestCase):
         args = (self.home, source, "python3", Path("tools/codex"))
         plist = mac_service.install(*args)
         service = plistlib.loads(plist.read_bytes())
-        self.assertEqual(service["StartInterval"], 900)
+        self.assertEqual(len(service["StartCalendarInterval"]), 25)
         self.assertEqual(
             Path(service["ProgramArguments"][2]).read_bytes(), source.read_bytes()
         )

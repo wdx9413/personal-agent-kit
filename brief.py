@@ -3,9 +3,11 @@
 import argparse
 import json
 import sqlite3
+import subprocess
 import sys
+import tempfile
 from collections import Counter, defaultdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import flow
@@ -83,7 +85,7 @@ def today(books: list[Book], day: date) -> dict:
         for task, needs in missing.items():
             attrs = metadata.get(task, {})
             due = attrs.get('due')
-            row = dict(book=book, task=task, due=due, sequence=state['sequence'])
+            row = {'book': book, 'task': task, 'due': due, 'sequence': state['sequence']}
             if task in held:
                 paused.append(dict(row, action='保持暂停'))
             elif needs:
@@ -107,13 +109,13 @@ def today(books: list[Book], day: date) -> dict:
                 r['action'] != '继续', r['book'], r['task'])
 
     ready.sort(key=rank)
-    return dict(day=day.isoformat(), focus=ready[:3], other_ready=max(0, len(ready) - 3),
-                waiting=sorted(waiting, key=rank), paused=paused, blocked=blocked)
+    return {'day': day.isoformat(), 'focus': ready[:3], 'other_ready': max(0, len(ready) - 3),
+                'waiting': sorted(waiting, key=rank), 'paused': paused, 'blocked': blocked}
 
 
 def week(books: list[Book], day: date) -> dict:
     start = day - timedelta(days=6)
-    reviewed = first = rejects = 0
+    completed = reviewed = first = rejects = 0
     totals = {key: {'sum': 0, 'measured': 0} for key in ('minutes', 'wrong', 'missed', 'tokens')}
     causes, reuse = Counter(), Counter()
     for _, state, rows, _ in books:
@@ -123,6 +125,9 @@ def week(books: list[Book], day: date) -> dict:
             if when <= day:
                 grouped[row['task']].append(row)
                 rejects += int(when >= start and row['action'] == 'reject')
+        for task in set(state['done']) - set(state['review']):
+            if grouped[task] and grouped[task][-1]['action'] == 'submit' and grouped[task][-1]['utc'][:10] >= start.isoformat():
+                completed += 1
         for task in set(state['done']) & set(state['review']):
             events = grouped[task]
             accepted = [i for i, e in enumerate(events) if e['action'] == 'accept']
@@ -145,7 +150,7 @@ def week(books: list[Book], day: date) -> dict:
                 reuse[facts['reuse']] += 1
     average = totals['tokens']['sum'] / reviewed if reviewed and totals['tokens']['measured'] == reviewed else None
     return dict(start_utc=str(start), end_utc=str(day), reviewed=reviewed, first_pass=[first, reviewed],
-                rejects=rejects, tokens_per_accepted=average, **totals, reuse=dict(reuse),
+                completed=completed, rejects=rejects, tokens_per_accepted=average, **totals, reuse=dict(reuse),
                 repeat_causes={k: n for k, n in causes.items() if n >= 2})
 
 
@@ -167,7 +172,8 @@ def render(data: dict) -> str:
             lines.append(f"另有 {data['other_ready']} 项就绪。")
     else:
         n = data['reviewed']
-        lines.append(f"{data['start_utc']} 至 {data['end_utc']} UTC · 独立验收 {n} 项，首验通过 {data['first_pass'][0]}/{n}，期间退回 {data['rejects']} 次")
+        rate = f"{data['first_pass'][0]}/{n}" if n else "暂无样本"
+        lines.append(f"{data['start_utc']} 至 {data['end_utc']} UTC · 普通完成 {data['completed']} 项，独立验收 {n} 项，首验通过 {rate}，期间退回 {data['rejects']} 次")
         for key, label in [('minutes', '人工分钟'), ('wrong', '错误操作'), ('missed', '遗漏'), ('tokens', 'Token')]:
             value = data[key]
             lines.append(f"{label}：已知 {value['sum']}（记录 {value['measured']}/{n}）" if value['measured'] else f'{label}：缺测')
@@ -190,18 +196,126 @@ def demo(day: date) -> list[Book]:
     return [('读书会', state, events, {'选场地': {'decision': True}, '修订讲义': {'due': str(day)}})]
 
 
+def views(index: Path, now: datetime) -> dict:
+    books = sources(index, [])
+    flow.require(bool(books))
+    daily = today(books, now.astimezone().date())
+    weekly = week(books, now.date())
+    for view in (daily, weekly):
+        view.update(books=len(books), demo=False)
+    return {'today': daily, 'week': weekly}
+
+
+def health(index: Path) -> dict:
+    output = index.with_name('brief-latest.json')
+    flow.check_path(output)
+    now = datetime.now(UTC)
+    current = views(index, now)
+    data = json.loads(output.read_text(encoding='utf-8'), object_pairs_hook=flow.unique)
+    flow.require(isinstance(data, dict) and data.get('status') == 'ready')
+    age = (now - datetime.fromisoformat(data['generated'])).total_seconds()
+    if not 0 <= age <= 7200:
+        status = 'stale'
+    elif any(data.get(key) != value for key, value in current.items()):
+        status = 'changed'
+    else:
+        status = 'ready'
+    return {'status': status, 'age_seconds': int(age), 'books': current['today']['books']}
+
+
+def publish(output: Path, result: dict) -> None:
+    flow.check_path(output)
+    with tempfile.TemporaryDirectory(dir=output.parent) as folder:
+        tmp = Path(folder) / 'snapshot'
+        tmp.touch(mode=0o600)
+        tmp.write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')
+        tmp.replace(output)
+
+
+def scan(index: Path, data: dict, now: datetime, *, manual=False) -> None:
+    import worker
+
+    if now.weekday() >= 5 or not 10 <= now.hour < 19 or (not manual and now.hour % 2):
+        return
+    weekly = now.weekday() == 4 and now.hour == 18
+    output = index.with_name('scan-week.json' if weekly else 'scan-latest.json')
+    flow.check_path(output)
+    today, week = data['today'], data['week']
+    # Build a closed set of numeric fields. Never send the snapshot itself.
+    counts = {k: len(today[k]) for k in ('waiting', 'blocked', 'paused')}
+    counts['ready'] = len(today['focus']) + today['other_ready']
+    counts.update({k: week[k] for k in ('completed', 'reviewed', 'rejects')})
+    counts['first_pass'] = week['first_pass'][0]
+    if weekly:
+        for key in ('minutes', 'missed', 'wrong', 'tokens'):
+            for field in ('sum', 'measured'):
+                counts[key + '_' + field] = week[key][field]
+    flow.require(all(type(v) is int and v >= 0 for v in counts.values()))
+    previous = json.loads(output.read_text()) if output.exists() else {}
+    flow.require(isinstance(previous, dict))
+    slot = now.strftime('%Y-%m-%dT%H')
+    if previous.get('slot') == slot:
+        return
+    if not weekly and previous.get('counts') == counts:
+        return
+    result = {'slot': slot, 'model': worker.SCAN_MODEL, 'counts': counts, 'status': 'unavailable'}
+    if not any(counts.values()):
+        publish(output, dict(result, status='empty'))
+        return
+    # Reserve the slot before calling out. An interrupted scan must not be replayed.
+    publish(output, result)
+    try:
+        purpose = '周复盘，关注返工和缺测。' if weekly else '核对进度，建议下一步。'
+        answer, cost = worker.claude(
+            purpose + '只覆盖已登记任务簿，不能推断其他项目。completed 是七日免审完成数，不要求补验收。'
+            'reviewed、rejects、first_pass 分别为七日独立验收、退回和首验通过数。'
+            '没有验收样本时不计算通过率。没有待处理项时可建议无需行动。',
+            json.dumps(counts), scan=True)
+        if isinstance(answer, str) and 0 < len(answer.strip()) <= 2000:
+            publish(output, dict(result, status='ready', suggestion=answer, tokens=cost))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return
+
+
+def refresh(index: Path, *, analyze=False) -> None:
+    """Build both views from one read. Model analysis requires explicit opt-in."""
+    flow.require(index.name == 'brief.json')
+    output = index.with_name('brief-latest.json')
+    now = datetime.now(UTC)
+    result = {'status': 'unavailable', 'generated': now.isoformat()}
+    try:
+        result.update(status='ready', **views(index, now))
+    finally:
+        publish(output, result)
+    if analyze:
+        scan(index, result, now.astimezone())
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=('today', 'week'))
+    parser.add_argument('mode', choices=('today', 'week', 'refresh', 'health'))
     target = parser.add_mutually_exclusive_group()
     target.add_argument('--index', type=Path)
     target.add_argument('--db', action='append', type=Path)
     target.add_argument('--demo', action='store_true')
     parser.add_argument('--json', action='store_true')
+    parser.add_argument('--scan', action='store_true')
     args = parser.parse_args()
+    if args.scan and args.mode != 'refresh':
+        parser.error('--scan 仅用于 refresh')
     daily = args.mode == 'today'
-    day = date.today() if daily else datetime.now(timezone.utc).date()
+    day = date.today() if daily else datetime.now(UTC).date()
     index = args.index or Path(__file__).resolve().parent / 'local' / 'brief.json'
+    if args.mode == 'health':
+        if args.demo or args.db:
+            parser.error('health 只接受任务簿清单')
+        status = health(index)
+        print(json.dumps(status))
+        sys.exit(0 if status['status'] == 'ready' else 1)
+    if args.mode == 'refresh':
+        if args.demo or args.db or args.json:
+            parser.error('refresh 只接受任务簿清单')
+        return refresh(index, analyze=args.scan)
     if args.index and not index.is_file():
         raise ValueError('找不到指定清单')
     books = demo(day) if args.demo else sources(index, args.db or [])

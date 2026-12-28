@@ -8,7 +8,7 @@
 
 默认 Codex 沿用原队列。Claude 使用单独的本机目录、任务编号、暂停开关和额度。每个队列独立执行 24 小时 3 次和 30000 Token 的限制，两者合计可能更高。缺少可靠用量时按原规则保守计费。不会自动切换服务。只在确认目标 CLI、接收方、费用和可外发文字后使用。
 
-用 `python3 -I worker.py --engine claude list` 查看 Claude 队列。入队、执行、接受草稿时都用同一个 `--engine`。当前定时安装只运行默认队列。Claude 需手动 tick，依赖支持 safe-mode 和空工具列表的 CLI。Antigravity 可以接续工作区，未接入无人值守草稿。两个队列都有数据库时，attach 必须明确引擎。
+用 `python3 -I worker.py --engine claude list` 查看 Claude 队列。入队、执行、接受草稿时都用同一个 `--engine`。草稿定时派工只运行默认队列。简报统计扫描独立使用 Claude，不读取或转发任何队列内容。Claude 需手动 tick，依赖支持 safe-mode 和空工具列表的 CLI。Antigravity 可以接续工作区，未接入无人值守草稿。两个队列都有数据库时，attach 必须明确引擎。
 
 ## 草稿没来，先查这几项
 
@@ -54,7 +54,7 @@ python3 -X utf8 flow.py --db local/course.sqlite attach 试讲 1 --engine codex 
 
 本机使用 Python 3.11 以上。安装前先核对源码和 codex 来源。macOS 用户在仓库根目录运行一次 `python3 -I mac_service.py install`。安装器把固定脚本副本放进当前用户的 Library/Application Support/PersonalAgentKit，任务数据保存在该目录的 queue.sqlite，输入和结果都保留在本机，模型服务有自己的数据处理规则。不会自动更新、提交或推送。每台电脑只安装一次，已有安装会拒绝覆盖。
 
-系统登录代理每 15 分钟运行一次，登录加载时也运行。Mac 关机、休眠或退出登录期间不保证运行。无需后台服务时只手动执行 `python3 -I worker.py tick`。手动和自动使用同一队列及额度。只在可信个人账号使用，数据库和报告不加密，不提供多用户鉴权。
+草稿队列在本机时间周一至周五 10、12、14、16、18 点检查一次。登录时不额外派工。Mac 关机、休眠或退出登录期间不保证运行。无需后台服务时只手动执行 `python3 -I worker.py tick`。手动和自动使用同一队列及额度。只在可信个人账号使用，数据库和报告不加密，不提供多用户鉴权。
 
 ```sh
 launchctl print "gui/$(id -u)/local.personal-agent-kit.worker"
@@ -74,3 +74,9 @@ python3 -I worker.py resume
 - `calls_24h` 和 `tokens_24h` 看滚动 24 小时。其余用量和审核统计按最近七天启动的任务计算。`missing_tokens` 是尚未拿到用量的次数，`failed` 是失败次数。两者重叠的次数记在 `failed_missing_tokens`。失败但已报用量的请求仍计入已知消耗，明确上报零用量不算缺报。
 - 比较写法时，先在 `by_role` 找到同一角色，再看 `formats` 下的 `0`（普通）和 `1`（结论优先）。每个角色和每种写法都有已审数 `reviewed` 和退回率 `return_rate`。例如接受 1 份、退回 2 份，退回率就是 2/3。待审和失败不计入分母，没有已审稿时显示 `null`。顶层 `formats` 仍汇总所有角色的接受数和退回数。
 - `next_format` 按同一角色的审核先后判断，不受七天窗口限制。最近三份已审稿都是普通格式且至少两份被退回时，下一份先写结论，再列证据和缺口。试用稿被接受后继续用这种写法，被退回后恢复普通格式。切换写法不会改动模型或权限，样本不足时无法判断哪种写法更好。
+
+## 更新已安装的队列
+
+用安装时的 Python 和 Codex 路径执行 `python3 -I mac_service.py update`。先核对登录服务配置与文件类型，内容变化时保留上一份 `worker.previous` 并原子替换脚本。不会触发派工，也不更改已有任务、暂停开关和额度。下次调度沿用原队列。
+
+[定时简报](automation/review.md#让-mac-定时生成本机简报)独立更新，只读取已登记的任务簿。草稿队列为空不代表没有待办事项。
