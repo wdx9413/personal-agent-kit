@@ -1,0 +1,27 @@
+automation/review.md
+  s_09c26057bd5913::t_c58d35927ce8e4 73-77,81-85,89-93
+brief.py
+  s_09c26057bd5913::t_6cb9925ec1d743 56-60,179-180,208-210,253-254,312-313,319-322,402-410,427,429-430,445,448-449,455-456
+feedback.py
+  s_09c26057bd5913::t_4ae6507c291f1b 1-9,12-83,86-91,93-98,101-113,116,118-121,133-140,145,147-186
+mac_service.py
+  s_09c26057bd5913::t_d7775a226a4115 91-92,95,99-104,130,142-145
+test_feedback.py
+  s_09c26057bd5913::t_d8b5017891e7db 1-37,39-121,123-133,135-161
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.10",
+  "base_commit_sha": "07bdc8012628629b1adc0049c40be21a993e85fd",
+  "prompts": {},
+  "sessions": {
+    "s_09c26057bd5913": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c10e-da5c-7103-812b-b6f46c40a3b4",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "wdx9413 <33523012+wdx9413@users.noreply.github.com>"
+    }
+  }
+}
