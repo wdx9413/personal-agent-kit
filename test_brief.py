@@ -158,8 +158,11 @@ class BriefTest(unittest.TestCase):
         self.assertIn('80.0', brief.render(first))
         flow.run(self.db, 'reopen', 'edit', 'reader', 'recheck facts', at=3)
         self.assertEqual(week()['reviewed'], 0)
+        self.assertEqual(week()['first_pass'], [0, 1])
+        self.assertEqual(brief.retro(week())['samples'], 1)
+        self.assertIn('首验通过 0/1', brief.render(week()))
         self.assertFalse(week()['routing'])
-        self.assertIsNone(brief.retro(week())['example'])
+        self.assertEqual(brief.retro(week())['example']['seq'], 4)
         flow.run(self.db, 'submit', 'edit', 'writer', 'corrected', tokens=50)
         flow.run(self.db, 'accept', 'edit', 'reader', 'verified', at=5, metrics={'wrong': 0})
         current = week()
@@ -207,6 +210,25 @@ class BriefTest(unittest.TestCase):
         self.assertEqual(state['pending'], {})
         with self.assertRaises(ValueError):
             brief.validate(state, [*events[:-1], {**events[-1], 'invalidated': ['write']}])
+
+    def test_weekly_rejections_deduplicate_tasks(self):
+        state = flow.initial({'tasks': {'a': [], 'b': []}, 'review': ['a', 'b']})
+        rows = []
+        for task, age in [('a', 6), ('a', 1), ('b', 7)]:
+            rows.append({'task': task, 'action': 'reject', 'utc': str(self.today - timedelta(days=age))})
+        report = brief.week([('demo', state, rows, {})], self.today)
+        self.assertEqual(report['first_pass'], [0, 1])
+        self.assertEqual(report['rejects'], 2)
+        self.assertIsNone(report['tokens_per_accepted'])
+
+    def test_complete_first_pass_retro(self):
+        state = flow.initial({'tasks': {'a': []}, 'review': ['a']})
+        state['done'] = ['a']
+        rows = [{'task': 'a', 'action': 'submit', 'utc': str(self.today), 'tokens': 12}]
+        rows.append({'task': 'a', 'action': 'accept', 'utc': str(self.today), 'metrics': {'minutes': 1}})
+        summary = brief.week([('demo', state, rows, {})], self.today)
+        self.assertEqual(brief.retro(summary)['metric'], 'first_pass')
+        self.assertEqual(brief.retro(summary)['samples'], 1)
 
     def test_no_independent_review(self):
         state = flow.initial({'tasks': {'write': []}})

@@ -99,7 +99,7 @@ class FlowTest(unittest.TestCase):
         report = self.run_cmd("report")
         self.assertEqual(report["returned"], 1)
         self.assertEqual(report["rejects"], 2)
-        self.assertEqual(report["first_pass"], [0, 0])
+        self.assertEqual(report["first_pass"], [0, 1])
         self.run_cmd("submit", "draft", "writer", "complete", tokens=3)
         self.run_cmd("accept", "draft", "reader", "ok", at=6)
         report = self.run_cmd("report")

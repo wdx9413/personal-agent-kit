@@ -115,7 +115,7 @@ def today(books: list[Book], day: date) -> dict:
 
 def week(books: list[Book], day: date) -> dict:
     start = day - timedelta(days=6)
-    completed = reviewed = first = rejects = 0
+    completed = reviewed = first = decisions = rejects = 0
     totals = {key: {'sum': 0, 'measured': 0} for key in ('minutes', 'wrong', 'missed', 'tokens')}
     causes, reuse = Counter(), Counter()
     routing, examples = {}, {}
@@ -124,17 +124,31 @@ def week(books: list[Book], day: date) -> dict:
             if metric not in examples or event['utc'] > examples[metric]['utc']:
                 examples[metric] = dict(book=book, task=event['task'], seq=event.get('seq'), utc=event['utc'])
         grouped = defaultdict(list)
+        reopened = {}
         for row in rows:
             when = date.fromisoformat(row['utc'][:10])
             if when <= day:
                 grouped[row['task']].append(row)
+                if row['action'] == 'reopen':
+                    for affected in row.get('invalidated', [row['task']]):
+                        reopened[affected] = row
                 if when >= start and row['action'] == 'reject':
                     rejects += 1
                     remember('rejects', row)
-        for task in set(state['done']) - set(state['review']):
+        done = set(state['done'])
+        for task in sorted(state['review']):
+            results = [e for e in grouped[task] if e['action'] in ('accept', 'reject')]
+            if results and results[-1]['utc'][:10] >= start.isoformat():
+                decisions += 1
+                if task not in done:
+                    last = results[-1]
+                    if last['action'] == 'accept':
+                        last = reopened.get(task, last)
+                    remember('first_pass', last)
+        for task in done - set(state['review']):
             if grouped[task] and grouped[task][-1]['action'] == 'submit' and grouped[task][-1]['utc'][:10] >= start.isoformat():
                 completed += 1
-        for task in sorted(set(state['done']) & set(state['review'])):
+        for task in sorted(done & set(state['review'])):
             events = grouped[task]
             accepted = [i for i, e in enumerate(events) if e['action'] == 'accept']
             if not accepted or events[accepted[-1]]['utc'][:10] < start.isoformat():
@@ -172,7 +186,7 @@ def week(books: list[Book], day: date) -> dict:
             if 'reuse' in facts:
                 reuse[facts['reuse']] += 1
     average = totals['tokens']['sum'] / reviewed if reviewed and totals['tokens']['measured'] == reviewed else None
-    return dict(start_utc=str(start), end_utc=str(day), reviewed=reviewed, first_pass=[first, reviewed],
+    return dict(start_utc=str(start), end_utc=str(day), reviewed=reviewed, first_pass=[first, decisions],
                 completed=completed, rejects=rejects, routing=routing, examples=examples, tokens_per_accepted=average, **totals, reuse=dict(reuse),
                 repeat_causes={k: n for k, n in causes.items() if n >= 2})
 
@@ -208,14 +222,15 @@ def retro(summary: dict) -> dict:
         return result(cause, times, n, action[cause], '接下来两次同类验收检查同因返工是否再现。')
     if summary['rejects']:
         return result('rejects', summary['rejects'], None, '将最近的退回原因转成提交前检查。', '下次同类任务核对首验结果。')
-    if not n:
+    passed, decisions = summary['first_pass']
+    if not decisions:
         return result('reviewed', 0, None, '暂无独立验收样本，普通任务保持原流程。', '遇到需要独立验收的任务再记录结果和人工分钟。')
-    if summary['first_pass'][0] < n:
-        return result('first_pass', summary['first_pass'][0], n, '回查重开记录或更早的退回原因。', '下一次区分需求变化与原交付遗漏。')
+    if passed < decisions:
+        return result('first_pass', passed, decisions, '回查重开记录或更早的退回原因。', '下一次区分需求变化与原交付遗漏。')
     for key, label in [('minutes', '人工分钟'), ('tokens', '实际 Token')]:
         if summary[key]['measured'] < n:
             return result(key, summary[key]['measured'], n, f'下一项验收补记{label}。', '下次周复盘检查记录覆盖率。')
-    return result('first_pass', summary['first_pass'][0], n, '保留当前流程。', '下周对照同类任务的首验通过数和样本量。')
+    return result('first_pass', passed, decisions, '保留当前流程。', '下周对照同类任务的首验通过数和样本量。')
 
 
 def render(data: dict) -> str:
@@ -260,8 +275,9 @@ def render(data: dict) -> str:
             lines.append(f"另有 {data['other_ready']} 项就绪。")
     else:
         n = data['reviewed']
-        rate = f"{data['first_pass'][0]}/{n}" if n else "暂无样本"
-        lines.append(f"{data['start_utc']} 至 {data['end_utc']} UTC · 普通完成 {data['completed']} 项，独立验收 {n} 项，首验通过 {rate}，期间退回 {data['rejects']} 次")
+        passed, decisions = data['first_pass']
+        rate = f"{passed}/{decisions}" if decisions else "暂无样本"
+        lines.append(f"{data['start_utc']} 至 {data['end_utc']} UTC · 普通完成 {data['completed']} 项，独立验收通过 {n} 项，首验通过 {rate}，期间退回 {data['rejects']} 次")
         for key, label in [('minutes', '人工分钟'), ('wrong', '错误操作'), ('missed', '遗漏'), ('tokens', 'Token')]:
             value = data[key]
             lines.append(f"{label}：已知 {value['sum']}（记录 {value['measured']}/{n}）" if value['measured'] else f'{label}：缺测')
@@ -333,7 +349,7 @@ def scan(index: Path, data: dict, now: datetime, *, manual=False) -> None:
     counts = {k: len(today[k]) for k in ('waiting', 'blocked', 'paused')}
     counts['ready'] = len(today['focus']) + today['other_ready']
     counts.update({k: week[k] for k in ('completed', 'reviewed', 'rejects')})
-    counts['first_pass'] = week['first_pass'][0]
+    counts['first_pass'], counts['decisions'] = week['first_pass']
     if weekly:
         for key in ('minutes', 'missed', 'wrong', 'tokens'):
             for field in ('sum', 'measured'):
@@ -354,11 +370,10 @@ def scan(index: Path, data: dict, now: datetime, *, manual=False) -> None:
     publish(output, result)
     try:
         purpose = '周复盘，关注返工和缺测。' if weekly else '核对进度，建议下一步。'
-        answer, cost = worker.claude(
-            purpose + '只覆盖已登记任务簿，不能推断其他项目。completed 是七日免审完成数，不要求补验收。'
-            'reviewed、rejects、first_pass 分别为七日独立验收、退回和首验通过数。'
-            '没有验收样本时不计算通过率。没有待处理项时可建议无需行动。',
-            json.dumps(counts), scan=True)
+        definition = 'reviewed 是七日有效验收通过数，rejects 是退回次数。decisions 为零时不计算首验率，否则用 first_pass 除以 decisions。'
+        scope = '只覆盖已登记任务簿，不能推断其他项目。completed 是七日免审完成数，不要求补验收。'
+        prompt = purpose + scope + definition + '没有待处理项时可建议无需行动。'
+        answer, cost = worker.claude(prompt, json.dumps(counts), scan=True)
         if isinstance(answer, str) and 0 < len(answer.strip()) <= 2000:
             publish(output, dict(result, status='ready', suggestion=answer, tokens=cost))
     except (OSError, ValueError, subprocess.SubprocessError):

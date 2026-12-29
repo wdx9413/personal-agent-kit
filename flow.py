@@ -188,17 +188,18 @@ def summarize(state, events):
     rejects = Counter(e["task"] for e in events if e["action"] == "reject")
     accepted = set(state["done"]) & set(state["review"])
     approvals = Counter(e["task"] for e in events if e["action"] == "accept")
+    reviewed = approvals.keys() | rejects.keys()
+    first = sum(approvals[t] == 1 and not rejects[t] for t in accepted)
     costs = [e["tokens"] for e in events if e["action"] == "submit"]
-    return {
+    summary = {
         "complete": len(state["done"]) == len(state["tasks"]),
         "returned": len(rejects),
         "rejects": rejects.total(),
-        "first_pass": [
-            sum(approvals[t] == 1 and not rejects[t] for t in accepted), len(accepted)
-        ],
         "known_tokens": sum(c for c in costs if c is not None),
         "missing_tokens": costs.count(None),
     }
+    summary["first_pass"] = [first, len(reviewed)]
+    return summary
 
 
 def handoff(state, events):
