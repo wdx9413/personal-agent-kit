@@ -80,7 +80,7 @@ def update_worker(home, source, python, codex):
         replace_copy(target, new)
 
 
-def brief_config(home, index, python, scan=False):
+def brief_config(home, index, python, scan=False, sessions=False):
     directory = home / "Library" / "Application Support" / "PersonalAgentKit"
     args = [str(python), "-I", str(directory / "brief.pyz"), "refresh", "--index", str(index)]
     settings = {
@@ -88,24 +88,33 @@ def brief_config(home, index, python, scan=False):
         "ProgramArguments": args, "WorkingDirectory": str(directory),
         "ProcessType": "Background", "Umask": 0o077,
     }
+    if sessions:
+        args.append("--sessions")
     if scan:
         args.append("--scan")
+    if scan or sessions:
         settings["EnvironmentVariables"] = {
             "PATH": str(home / ".local" / "bin") + ":/usr/bin:/bin:/usr/sbin:/sbin"
         }
+    if sessions:
+        node = shutil.which("node")
+        if not node or not Path(node).is_absolute():
+            raise ValueError("会话复盘需要可用的 Node")
+        env = settings["EnvironmentVariables"]
+        env["PATH"] = str(Path(node).parent) + ":" + env["PATH"]
     return settings
 
 
-def install_brief(home, index, python, update=False, *, scan=False):
+def install_brief(home, index, python, update=False, *, scan=False, sessions=False):
     label = "local.personal-agent-kit.brief"
     directory = home / "Library" / "Application Support" / "PersonalAgentKit"
     target = directory / "brief.pyz"
     plist = home / "Library" / "LaunchAgents" / (label + ".plist")
-    files = [Path(__file__).with_name(name) for name in ("brief.py", "flow.py", "plan.py", "worker.py")]
+    files = [Path(__file__).with_name(name) for name in ("brief.py", "feedback.py", "flow.py", "plan.py", "worker.py")]
     check_paths(target, plist, index, *files)
     if not index.is_absolute() or index.name != "brief.json" or not index.is_file():
         raise ValueError("请先登记本机任务簿")
-    settings = brief_config(home, index, python, scan)
+    settings = brief_config(home, index, python, scan, sessions)
     if update:
         if not target.exists() or plistlib.loads(plist.read_bytes()) != settings:
             raise ValueError("现有简报服务配置不匹配")
@@ -118,9 +127,7 @@ def install_brief(home, index, python, update=False, *, scan=False):
         with zipfile.ZipFile(bundle, "x") as archive:
             for path in files:
                 archive.write(path, "__main__.py" if path.name == "brief.py" else path.name)
-        preview = subprocess.check_output(
-            [str(python), "-I", str(bundle), "today", "--json", "--index", str(index)]
-        )
+        preview = subprocess.check_output([str(python), "-I", str(bundle), "retro", "--json", "--index", str(index)])
         if not json.loads(preview)["books"]:
             raise ValueError("请至少登记一本任务簿")
         replace_copy(target, bundle.read_bytes())
@@ -132,13 +139,16 @@ def install_brief(home, index, python, update=False, *, scan=False):
 
 def main():
     actions = ("install", "update", "install-brief", "update-brief")
-    scan = sys.argv[2:] == ["--scan"] and sys.argv[1].endswith("-brief")
-    if sys.platform != "darwin" or (len(sys.argv) != 2 and not scan) or sys.argv[1] not in actions:
+    flags = set(sys.argv[2:])
+    scan = "--scan" in flags
+    sessions = "--sessions" in flags
+    invalid = flags and (not sys.argv[1].endswith("-brief") or flags - {"--scan", "--sessions"})
+    if sys.platform != "darwin" or (len(sys.argv) < 2 or invalid) or sys.argv[1] not in actions:
         sys.exit("在 macOS 上选择 " + ", ".join(actions))
     action = sys.argv[1]
     if action.endswith("-brief"):
         index = Path(__file__).parent / "local" / "brief.json"
-        path = install_brief(Path.home(), index, sys.executable, action == "update-brief", scan=scan)
+        path = install_brief(Path.home(), index, sys.executable, action == "update-brief", scan=scan, sessions=sessions)
     else:
         binary = shutil.which("codex")
         if not binary or not Path(binary).is_absolute():

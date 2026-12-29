@@ -65,3 +65,29 @@
 独立验收时，如能确认整轮工作的客户端和类型，可给原有 accept 命令成对添加 `--client codex --kind review`。客户端可选 codex、claude、agy，类型可选 code、review、research、writing。混用客户端或不确定时省略这两个字段。每次 submit 在有可靠记录时用 --tokens 填写这次新增消耗。week.routing 按类型和客户端统计已验收任务，重开重验排除，成本缺失不填零。周报本身仍按原口径统计重验。
 
 refresh 同时生成 focus 和 retro，供本机查看。新字段不进入模型扫描。已安装的定时服务需要更新程序副本后才能生成新格式。新旧程序混用可能无法识别新增的验收字段，先更新所有读取端再启用记录。
+
+## 把已授权的交付结果带入复盘
+
+在原有任务簿清单中按需增加 `"@reports": ["delivery.json", "session-report.json", "practice.json"]`，每个文件都可省略。仅接受与清单同目录的私有 JSON，最多 128 个，每个不超过 1 MiB。普通使用无需配置。运行 `python3 brief.py retro --json` 或已有的 refresh 即可读取，不会自行找会话、启动模型、发布或恢复暂停任务。
+
+- delivery 文件来自 craft-delivery snapshot，每个会话各一份。超过两小时或不同基线标为过期。重叠文件计入冲突线索，回到原工作树核实。暂停保持暂停。已报告但缺独立验收的任务单列。
+- sessions 文件来自 craft-usage review，仅接收一份合并报告。时间窗起点超出七天的报告只标过期。重复问题与用户纠正需要人核实。
+- practice 只登记本人复核的判断结果，例如 `{"practice":["confirmed","contradicted","pending"]}`。遇到反例时回看原预期和依据，下次实践检验是否重现。不得由对话次数推断能力成长。
+
+复盘只给一条优先建议。输入由获准的原任务更新，模型简报不读取新增统计和原文。
+
+### 按指定清单自动刷新会话统计
+
+默认关闭。在私有目录里用 `sessions-latest.json` 替换 @reports 中的手工会话报告。与 brief.json 同目录的 sessions.json 单独保存配置，例如 `{"hours":10,"files":["/absolute/path/to/approved.jsonl"]}`。只登记获准的绝对路径，1 至 167 小时，最多 512 份日志，合计最多 512 MiB。新增会话要单独登记。使用真实路径，避免符号链接。
+
+确认本机 ~/.local/bin/craft-usage 支持 review 后，先运行 `python3 brief.py refresh --sessions --index "$DIR/brief.json"`，再运行 `python3 brief.py health --index "$DIR/brief.json"`。DIR 为私有目录。简报仅保存汇总计数，不转发日志。命令失败时本轮标记为不可用，旧报告不能当作新结果。
+
+如已获准安装后台任务，首次 install-brief 可带 --sessions。安装时记录 Node 所在目录，升级 Node 后核对路径。update-brief 仅更新参数一致的已有服务，不会自行启用采集。--scan 另行授权。
+
+### 跟踪可评测性与个人复测
+
+将 craft-usage timeline 10 quality 输出保存在本地私有目录，例如 trace-morning.json。加入 brief.json 的 @reports 后，retro --json 的 feedback.traceHistory 按结束时间排列各窗口的计数。只允许不重叠的时间段，同一滚动窗口重复刷新时覆盖原报告。优先排查冲突、损坏和不可读的记录。请勿登记包含完整时间线的文件。
+
+个人复测单独登记。先独立做一道题，经过学习后在同一判断标准下独立做另一道等难度的题。本人确认两次都没有借助 AI 后再写入本地报告，例如 `{"independentPractice":[{"skill":"此处替换为能力标识的64位小写十六进制摘要","before":false,"after":true,"unaided":true}]}`。每个能力在同次汇总中仅保留一组前后观测。improved、unchanged、regressed 分别表示由错到对、结果不变和由对到错。没有样本时不推断个人能力变化。配对是否等难、评分是否可信仍需本人核查。
+
+若 quality 带 browser，简报保留六种结果计数和通道回退、登录复用计数，不保留地址和账号。工具阻塞时先查连接，写后未确认时先回读，实际不符时复验原场景。没有观测时不推算登录成功率。

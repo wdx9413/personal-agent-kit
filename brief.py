@@ -10,6 +10,7 @@ from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+import feedback
 import flow
 
 Book = tuple[str, dict, list[dict], dict]
@@ -44,7 +45,7 @@ def validate(state: dict, rows: list[dict]) -> None:
                  and state['working'].keys() == latest.keys() - done)
 
 
-def sources(index: Path, databases: list[Path]) -> list[Book]:
+def sources(index: Path, databases: list[Path], reports=None) -> list[Book]:
     selection = [(path, {}) for path in databases]
     if not selection:
         flow.check_path(index)
@@ -52,6 +53,11 @@ def sources(index: Path, databases: list[Path]) -> list[Book]:
             return []
         data = json.loads(index.read_text(encoding='utf-8'), object_pairs_hook=flow.unique)
         flow.require(isinstance(data, dict))
+        if '@reports' in data:
+            names = data.pop('@reports')
+            feedback.validate_names(names)
+            if reports is not None:
+                reports.extend(names)
         for name, metadata in data.items():
             flow.require(Path(name).name == name and name.endswith('.sqlite')
                          and not any(c in name for c in '/\\:') and isinstance(metadata, dict))
@@ -120,9 +126,9 @@ def week(books: list[Book], day: date) -> dict:
     causes, reuse = Counter(), Counter()
     routing, examples = {}, {}
     for book, state, rows, _ in books:
-        def remember(metric, event):
+        def remember(metric, event, book=book):
             if metric not in examples or event['utc'] > examples[metric]['utc']:
-                examples[metric] = dict(book=book, task=event['task'], seq=event.get('seq'), utc=event['utc'])
+                examples[metric] = {'book': book, 'task': event['task'], 'seq': event.get('seq'), 'utc': event['utc']}
         grouped = defaultdict(list)
         reopened = {}
         for row in rows:
@@ -170,8 +176,8 @@ def week(books: list[Book], day: date) -> dict:
             if len(accepted) > 1 or any(e['action'] == 'reject' for e in events):
                 remember('first_pass', events[accepted[-1]])
             if 'client' in facts and len(accepted) == 1:
-                stats = routing.setdefault(facts['kind'], {}).setdefault(facts['client'],
-                    dict(accepted=0, first=0, tokens=0, measured=0))
+                counters = {'accepted': 0, 'first': 0, 'tokens': 0, 'measured': 0}
+                stats = routing.setdefault(facts['kind'], {}).setdefault(facts['client'], counters)
                 stats['accepted'] += 1
                 stats['first'] += int(len(accepted) == 1 and not any(e['action'] == 'reject' for e in events))
                 if 'tokens' in facts:
@@ -193,15 +199,15 @@ def week(books: list[Book], day: date) -> dict:
 
 def focus(daily: dict) -> dict:
     rows = daily['waiting'] + daily['focus']
-    return dict(day=daily['day'], attention=rows[:3], remaining=max(0, len(rows)-3) + daily['other_ready'])
+    return {'day': daily['day'], 'attention': rows[:3], 'remaining': max(0, len(rows)-3) + daily['other_ready']}
 
 
 def retro(summary: dict) -> dict:
     """One testable change. Never count a missing observation as a successful review."""
     def result(metric, count, samples, action, verify):
-        return dict(start_utc=summary['start_utc'], end_utc=summary['end_utc'],
-                    metric=metric, count=count, samples=samples, experiment=action, verify=verify,
-                    example=summary['examples'].get(metric))
+        window = {'start_utc': summary['start_utc'], 'end_utc': summary['end_utc']}
+        sample = {'metric': metric, 'count': count, 'samples': samples, 'example': summary['examples'].get(metric)}
+        return {**window, **sample, 'experiment': action, 'verify': verify}
 
     n = summary['reviewed']
     reuse = summary['reuse']
@@ -244,6 +250,8 @@ def render(data: dict) -> str:
         elif not data['attention']:
             lines.append('当前没有就绪、待决定或待验收事项。')
     elif 'experiment' in data:
+        if data.get('feedback', {}).get('next'):
+            lines.append(data['feedback']['next'])
         if data.get('example'):
             ref = data['example']
             lines.append(f"回查 {ref['book']} / {ref['task']} · 事件 {ref['seq']}")
@@ -301,13 +309,17 @@ def demo(day: date) -> list[Book]:
 
 
 def views(index: Path, now: datetime) -> dict:
-    books = sources(index, [])
+    reports = []
+    books = sources(index, [], reports)
     flow.require(bool(books))
     daily = today(books, now.astimezone().date())
     weekly = week(books, now.date())
     for view in (daily, weekly):
         view.update(books=len(books), demo=False)
-    return {'today': daily, 'week': weekly, 'focus': focus(daily), 'retro': retro(weekly)}
+    review = retro(weekly)
+    if reports:
+        review['feedback'] = feedback.summarize(index.parent, reports, now)
+    return {'today': daily, 'week': weekly, 'focus': focus(daily), 'retro': review}
 
 
 def health(index: Path) -> dict:
@@ -380,13 +392,22 @@ def scan(index: Path, data: dict, now: datetime, *, manual=False) -> None:
         return
 
 
-def refresh(index: Path, *, analyze=False) -> None:
+def refresh(index: Path, *, analyze=False, sessions=False) -> None:
     """Build both views from one read. Model analysis requires explicit opt-in."""
     flow.require(index.name == 'brief.json')
     output = index.with_name('brief-latest.json')
     now = datetime.now(UTC)
     result = {'status': 'unavailable', 'generated': now.isoformat()}
     try:
+        if sessions:
+            target = index.with_name('sessions-latest.json')
+            flow.check_path(target)
+            if target.exists():
+                previous = json.loads(target.read_text(encoding='utf-8'), object_pairs_hook=flow.unique)
+                flow.require(isinstance(previous, dict) and previous.get('generatedBy') == 'craft-usage')
+            summary = feedback.collect_sessions(index, now)
+            publish(target, summary)
+            now = datetime.now(UTC)
         result.update(status='ready', **views(index, now))
     finally:
         publish(output, result)
@@ -403,7 +424,10 @@ def main() -> None:
     target.add_argument('--demo', action='store_true')
     parser.add_argument('--json', action='store_true')
     parser.add_argument('--scan', action='store_true')
+    parser.add_argument('--sessions', action='store_true')
     args = parser.parse_args()
+    if args.sessions and args.mode != 'refresh':
+        parser.error('--sessions 仅用于 refresh')
     if args.scan and args.mode != 'refresh':
         parser.error('--scan 仅用于 refresh')
     daily = args.mode in ('today', 'focus')
@@ -418,15 +442,18 @@ def main() -> None:
     if args.mode == 'refresh':
         if args.demo or args.db or args.json:
             parser.error('refresh 只接受任务簿清单')
-        return refresh(index, analyze=args.scan)
+        return refresh(index, analyze=args.scan, sessions=args.sessions)
     if args.index and not index.is_file():
         raise ValueError('找不到指定清单')
-    books = demo(day) if args.demo else sources(index, args.db or [])
+    reports = []
+    books = demo(day) if args.demo else sources(index, args.db or [], reports)
     result = (today if daily else week)(books, day)
     if args.mode == 'focus':
         result = focus(result)
     elif args.mode == 'retro':
         result = retro(result)
+        if reports:
+            result['feedback'] = feedback.summarize(index.parent, reports, datetime.now(UTC))
     result.update(books=len(books), demo=args.demo)
     print(json.dumps(result, ensure_ascii=False) if args.json else render(result))
 
