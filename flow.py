@@ -98,6 +98,8 @@ def _reopen(s, key, events):
 
 COUNTS = ("minutes", "wrong", "missed")
 CATEGORIES = {
+    "client": ("codex", "claude", "agy"),
+    "kind": ("code", "review", "research", "writing"),
     "reuse": ("helpful", "neutral", "misleading", "unknown"),
     "cause": ("target", "requirement", "evidence", "execution", "handoff", "other"),
 }
@@ -105,6 +107,7 @@ CATEGORIES = {
 
 def check_metrics(metrics: dict) -> None:
     require(isinstance(metrics, dict) and metrics)
+    require(("client" in metrics) == ("kind" in metrics))
     for key, value in metrics.items():
         if key in COUNTS:
             require(type(value) is int and value >= 0)

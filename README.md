@@ -6,6 +6,8 @@
 
 [全局规则](https://github.com/wdx9413/my-agents)只负责选择入口和限定授权。研发交给项目及可用的 `craft-super-code`，项目经验由 `craft-context` 依据验证结果更新。由本人判断哪些通用经验值得写入[个人知识库](https://github.com/wdx9413/personal-brain)。三个仓库都是公开的，真实任务和草稿不随仓库共享。
 
+今天只看三项，用 `python3 brief.py focus`。周末挑一个问题复查，用 `python3 brief.py retro`。还没有任务簿时可加 `--demo` 试用。查看[统计口径和复验方法](automation/review.md)。
+
 ## 直接说你要的结果
 
 | 你可以这样说 | 助手应该做什么 |

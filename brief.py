@@ -118,17 +118,23 @@ def week(books: list[Book], day: date) -> dict:
     completed = reviewed = first = rejects = 0
     totals = {key: {'sum': 0, 'measured': 0} for key in ('minutes', 'wrong', 'missed', 'tokens')}
     causes, reuse = Counter(), Counter()
-    for _, state, rows, _ in books:
+    routing, examples = {}, {}
+    for book, state, rows, _ in books:
+        def remember(metric, event):
+            if metric not in examples or event['utc'] > examples[metric]['utc']:
+                examples[metric] = dict(book=book, task=event['task'], seq=event.get('seq'), utc=event['utc'])
         grouped = defaultdict(list)
         for row in rows:
             when = date.fromisoformat(row['utc'][:10])
             if when <= day:
                 grouped[row['task']].append(row)
-                rejects += int(when >= start and row['action'] == 'reject')
+                if when >= start and row['action'] == 'reject':
+                    rejects += 1
+                    remember('rejects', row)
         for task in set(state['done']) - set(state['review']):
             if grouped[task] and grouped[task][-1]['action'] == 'submit' and grouped[task][-1]['utc'][:10] >= start.isoformat():
                 completed += 1
-        for task in set(state['done']) & set(state['review']):
+        for task in sorted(set(state['done']) & set(state['review'])):
             events = grouped[task]
             accepted = [i for i, e in enumerate(events) if e['action'] == 'accept']
             if not accepted or events[accepted[-1]]['utc'][:10] < start.isoformat():
@@ -140,6 +146,23 @@ def week(books: list[Book], day: date) -> dict:
             facts = events[accepted[-1]].get('metrics', {}).copy()
             if costs and None not in costs:
                 facts['tokens'] = sum(costs)
+            for issue in ('wrong', 'missed'):
+                if facts.get(issue):
+                    remember(issue, events[accepted[-1]])
+            if facts.get('reuse') == 'misleading':
+                remember('misleading', events[accepted[-1]])
+            if 'cause' in facts:
+                remember(facts['cause'], events[accepted[-1]])
+            if len(accepted) > 1 or any(e['action'] == 'reject' for e in events):
+                remember('first_pass', events[accepted[-1]])
+            if 'client' in facts and len(accepted) == 1:
+                stats = routing.setdefault(facts['kind'], {}).setdefault(facts['client'],
+                    dict(accepted=0, first=0, tokens=0, measured=0))
+                stats['accepted'] += 1
+                stats['first'] += int(len(accepted) == 1 and not any(e['action'] == 'reject' for e in events))
+                if 'tokens' in facts:
+                    stats['measured'] += 1
+                    stats['tokens'] += facts['tokens']
             for key, counter in totals.items():
                 if key in facts:
                     counter['sum'] += facts[key]
@@ -150,15 +173,80 @@ def week(books: list[Book], day: date) -> dict:
                 reuse[facts['reuse']] += 1
     average = totals['tokens']['sum'] / reviewed if reviewed and totals['tokens']['measured'] == reviewed else None
     return dict(start_utc=str(start), end_utc=str(day), reviewed=reviewed, first_pass=[first, reviewed],
-                completed=completed, rejects=rejects, tokens_per_accepted=average, **totals, reuse=dict(reuse),
+                completed=completed, rejects=rejects, routing=routing, examples=examples, tokens_per_accepted=average, **totals, reuse=dict(reuse),
                 repeat_causes={k: n for k, n in causes.items() if n >= 2})
+
+
+def focus(daily: dict) -> dict:
+    rows = daily['waiting'] + daily['focus']
+    return dict(day=daily['day'], attention=rows[:3], remaining=max(0, len(rows)-3) + daily['other_ready'])
+
+
+def retro(summary: dict) -> dict:
+    """One testable change. Never count a missing observation as a successful review."""
+    def result(metric, count, samples, action, verify):
+        return dict(start_utc=summary['start_utc'], end_utc=summary['end_utc'],
+                    metric=metric, count=count, samples=samples, experiment=action, verify=verify,
+                    example=summary['examples'].get(metric))
+
+    n = summary['reviewed']
+    reuse = summary['reuse']
+    if reuse.get('misleading'):
+        return result('misleading', reuse['misleading'], sum(reuse.values()) - reuse.get('unknown', 0),
+                      '回查误导性经验的来源和反例，暂停套用。', '下次同类验收记录复用效果，检查误导是否重现。')
+    for key in ('wrong', 'missed'):
+        value = summary[key]
+        if value['sum']:
+            return result(key, value['sum'], value['measured'],
+                          '将一次错误操作写成执行前检查。' if key == 'wrong' else '把遗漏项加入验收清单。',
+                          '下一项同类验收记录实际次数，检查能否降到零。')
+    if summary['repeat_causes']:
+        cause, times = min(summary['repeat_causes'].items(), key=lambda pair: (-pair[1], pair[0]))
+        action = {'target': '先核对目标对象和环境。', 'requirement': '先用一个例子确认验收条件。',
+                  'evidence': '提交前附可复现的证据。', 'execution': '执行前做最小验证。',
+                  'handoff': '交接时写清已验结果和下一步。', 'other': '回查两次返工的共同条件。'}
+        return result(cause, times, n, action[cause], '接下来两次同类验收检查同因返工是否再现。')
+    if summary['rejects']:
+        return result('rejects', summary['rejects'], None, '将最近的退回原因转成提交前检查。', '下次同类任务核对首验结果。')
+    if not n:
+        return result('reviewed', 0, None, '暂无独立验收样本，普通任务保持原流程。', '遇到需要独立验收的任务再记录结果和人工分钟。')
+    if summary['first_pass'][0] < n:
+        return result('first_pass', summary['first_pass'][0], n, '回查重开记录或更早的退回原因。', '下一次区分需求变化与原交付遗漏。')
+    for key, label in [('minutes', '人工分钟'), ('tokens', '实际 Token')]:
+        if summary[key]['measured'] < n:
+            return result(key, summary[key]['measured'], n, f'下一项验收补记{label}。', '下次周复盘检查记录覆盖率。')
+    return result('first_pass', summary['first_pass'][0], n, '保留当前流程。', '下周对照同类任务的首验通过数和样本量。')
 
 
 def render(data: dict) -> str:
     lines = ['演示数据，不代表实际交付'] if data.get('demo') else []
     if data.get('books') == 0:
         return '未指定任务簿。请指定 --db 或登记 local/brief.json；没有扫描其他目录。'
-    if 'focus' in data:
+    if 'attention' in data:
+        lines.extend(f"{r['action']} · {r['book']} / {r['task']}" for r in data['attention'])
+        if data['remaining']:
+            lines.append(f"另有 {data['remaining']} 项，运行 today 查看。")
+        elif not data['attention']:
+            lines.append('当前没有就绪、待决定或待验收事项。')
+    elif 'experiment' in data:
+        if data.get('example'):
+            ref = data['example']
+            lines.append(f"回查 {ref['book']} / {ref['task']} · 事件 {ref['seq']}")
+        metric, count, samples = data['metric'], data['count'], data['samples']
+        label = {'reviewed':'独立验收', 'first_pass':'首验通过', 'misleading':'误导性复用',
+                 'tokens':'Token 有记录', 'minutes':'人工耗时有记录', 'target':'目标有误',
+                 'requirement':'需求理解有误', 'evidence':'证据不足', 'execution':'执行偏差',
+                 'handoff':'交接遗漏', 'other':'其他原因'}
+        if metric in ('wrong', 'missed'):
+            issue = '错误操作' if metric == 'wrong' else '遗漏'
+            baseline = f'{samples} 项有记录的验收中，{issue} {count} 次'
+        elif metric == 'rejects':
+            baseline = f'退回 {count} 次'
+        else:
+            baseline = f"{label[metric]} {count}" + (f"/{samples} 项" if samples else ' 项')
+        lines.extend([f"{data['start_utc']} 至 {data['end_utc']} UTC · {baseline}",
+                      data['experiment'], data['verify']])
+    elif 'focus' in data:
         lines.append(f"{data['day']} · 建议顺序，不自动领取或解暂停")
         for name, title in [('focus', '先做'), ('waiting', '等人'), ('blocked', '受阻'), ('paused', '暂停')]:
             for row in data[name]:
@@ -203,7 +291,7 @@ def views(index: Path, now: datetime) -> dict:
     weekly = week(books, now.date())
     for view in (daily, weekly):
         view.update(books=len(books), demo=False)
-    return {'today': daily, 'week': weekly}
+    return {'today': daily, 'week': weekly, 'focus': focus(daily), 'retro': retro(weekly)}
 
 
 def health(index: Path) -> dict:
@@ -293,7 +381,7 @@ def refresh(index: Path, *, analyze=False) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('mode', choices=('today', 'week', 'refresh', 'health'))
+    parser.add_argument('mode', choices=('today', 'week', 'focus', 'retro', 'refresh', 'health'))
     target = parser.add_mutually_exclusive_group()
     target.add_argument('--index', type=Path)
     target.add_argument('--db', action='append', type=Path)
@@ -303,7 +391,7 @@ def main() -> None:
     args = parser.parse_args()
     if args.scan and args.mode != 'refresh':
         parser.error('--scan 仅用于 refresh')
-    daily = args.mode == 'today'
+    daily = args.mode in ('today', 'focus')
     day = date.today() if daily else datetime.now(UTC).date()
     index = args.index or Path(__file__).resolve().parent / 'local' / 'brief.json'
     if args.mode == 'health':
@@ -320,6 +408,10 @@ def main() -> None:
         raise ValueError('找不到指定清单')
     books = demo(day) if args.demo else sources(index, args.db or [])
     result = (today if daily else week)(books, day)
+    if args.mode == 'focus':
+        result = focus(result)
+    elif args.mode == 'retro':
+        result = retro(result)
     result.update(books=len(books), demo=args.demo)
     print(json.dumps(result, ensure_ascii=False) if args.json else render(result))
 
