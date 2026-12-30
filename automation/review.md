@@ -91,3 +91,13 @@ refresh 同时生成 focus 和 retro，供本机查看。新字段不进入模�
 个人复测单独登记。先独立做一道题，经过学习后在同一判断标准下独立做另一道等难度的题。本人确认两次都没有借助 AI 后再写入本地报告，例如 `{"independentPractice":[{"skill":"此处替换为能力标识的64位小写十六进制摘要","before":false,"after":true,"unaided":true}]}`。每个能力在同次汇总中仅保留一组前后观测。improved、unchanged、regressed 分别表示由错到对、结果不变和由对到错。没有样本时不推断个人能力变化。配对是否等难、评分是否可信仍需本人核查。
 
 若 quality 带 browser，简报保留六种结果计数和通道回退、登录复用计数，不保留地址和账号。工具阻塞时先查连接，写后未确认时先回读，实际不符时复验原场景。没有观测时不推算登录成功率。
+
+### 用周复盘检查经验和正式笔记
+
+只在已有私有清单的 `@reports` 里登记需要的文件名。以下三项可以独立使用，报告留在清单所在目录。用 `python3 brief.py retro --json` 回读。
+
+- **经验验证**　在目标项目运行 `craft-usage timeline 24 quality`。最新窗口的 `feedback.learning` 区分召回、采用、验证和反馈。同一工作下的同一研发任务可跨轮次按采用编号去重。一条召回可能对应多次采用。验证命中只说明存在关联回执，不能证明节省了时间。
+- **对照复验**　用 `craft-usage timeline 24 cases` 保存脱敏来源清单。在 Craft Eval 中运行 `node src/delivery-study.ts improve cases.json observations.jsonl`，按实填写正例、反例和独立样本。把来源清单和比较结果一起登记，原始观测留在原项目。追踪不完整或来源不一致时停止比较。可从 `feedback.comparison.example` 回查来源摘要，核对证据后再决定是否试用或暂停。没有独立验收时收益仍然缺测。
+- **知识复查**　在 Personal Brain 中运行 `python3 -I notes.py review-report`。登记其输出即可核对到期、待验证和远端差异数量。回到原库运行 `python3 -I notes.py review-queue` 查看具体条目。候选经本人筛选、独立改写后才可进入草稿，公开、提交和推送分别确认。
+
+超过七天的来源不用于本次建议。不要登记完整时间线、笔记正文、原始观测或聊天记录。

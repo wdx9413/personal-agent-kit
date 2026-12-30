@@ -32,6 +32,67 @@ class FeedbackTest(unittest.TestCase):
         self.assertNotIn('private', json.dumps(result))
         return result['feedback']
 
+    def test_brain_review_is_explicit_fresh_and_private(self):
+        report = {'format': 'brain.review', 'at': self.record['at'], 'due': 1, 'trials': 2, 'active': 3,
+                      'sync': 'different', 'different': 1, 'recalled': 2, 'remoteHead': 'c'*40, 'title': 'private'}
+        result = self.inspect(report)
+        self.assertEqual(result['knowledge']['trials'], 2)
+        self.assertIn('到期', result['next'])
+        self.assertIn('差异 1', brief.render(brief.views(self.index, self.now)['retro']))
+        unavailable = dict(report, due=0, trials=0, sync='unknown', different=None, recalled=None)
+        self.assertIn('远端', self.inspect(unavailable)['next'])
+        self.assertTrue(self.inspect(dict(report, at=1))['expired'])
+        self.assertIsNone(self.inspect(dict(report, at=1))['knowledge'])
+        for invalid in [dict(report, sync='matched'), dict(report, due=True), dict(report, recalled=4),
+                        dict(report, at=self.record['at']+1), dict(unavailable, different=0)]:
+            with self.assertRaises(ValueError):
+                self.inspect(invalid)
+        with self.assertRaises(ValueError):
+            self.inspect(report, report)
+
+    def test_learning_evidence_and_comparisons(self):
+        end = self.record['at']
+        counts = {'total': 12, 'bound': 10, 'withRun': 8, 'multiPlugin': 1, 'chains': 0, 'conflicts': 0,
+                      'malformed': 0, 'unavailable': 0, 'duplicates': 0}
+        learning = {'displayed': 1, 'adopted': 2, 'verified': 1, 'feedback': 1, 'settled': 1, 'misleading': 0}
+        stats = {'format':'craft.quality', 'from':end-20, 'to':end,
+                 'quality':dict(counts, learning=learning), 'advisory':True}
+        result = self.inspect(stats)
+        self.assertEqual(result['learning'], learning)
+        self.assertIn('专项验证', result['next'])
+        self.assertIn('缺测', brief.render(brief.views(self.index, self.now)['retro']))
+        for bad in [dict(learning, verified=3), dict(learning, settled=2), dict(learning, displayed=False)]:
+            with self.assertRaises(ValueError):
+                self.inspect(dict(stats, quality=dict(counts, learning=bad)))
+        old = dict(stats, **{'from': 1, 'quality':dict(counts, conflicts=2)})
+        stale = self.inspect(old)
+        self.assertTrue(stale['expired'])
+        self.assertIsNone(stale['next'])
+        self.assertIsNone(self.inspect(dict(stats, quality=dict(counts, withRun=0, multiPlugin=0)))['learning'])
+        self.assertIn('缺测', brief.render(brief.views(self.index, self.now)['retro']))
+        case = {'kind': 'counterexample', 'source': 'a'*64}
+        cases = {'from':end-20, 'to':end, 'cases':[case], 'events':{'truncatedLog':False}, 'advisory':True}
+        row = dict(case, trial=['reuse'], pause=[], observed=[5,5,5], note='private')
+        study = {'strategies': ['native','fixed','reuse','simplify','guard'], 'scenarios': ['negative','positive','holdout'],
+                     'automatic': False, 'independentlyVerified': False, 'cases': [row]}
+        review = self.inspect(stats, study, cases)
+        self.assertEqual(review['comparison']['trial'], 1)
+        self.assertEqual(review['comparison']['example'], case['source'])
+        self.assertIn('对照', review['next'])
+        self.assertIn('回查 aaaaaaaaaaaa', brief.render(brief.views(self.index, self.now)['retro']))
+        expired = self.inspect(dict(cases, **{'from': 1}), study)
+        self.assertTrue(expired['expired'])
+        self.assertIsNone(expired['comparison'])
+        self.assertIsNone(self.inspect(cases, dict(study, cases=[dict(row, trial=[], observed=[1,0,0])]))['comparison']['example'])
+        paused = self.inspect(cases, dict(study, cases=[dict(row, pause=['guard'])]))
+        self.assertIn('暂停', paused['next'])
+        for reports in [(dict(cases, format='craft.timeline', runs=[]), study), (study,), (cases, study, study), (cases, dict(study, automatic=True)),
+                        (cases, dict(study, cases=[dict(row, source='b'*64)])),
+                        (cases, dict(study, cases=[dict(row, pause=['reuse'])])),
+                        (dict(cases, events={'truncatedLog':True}), study)]:
+            with self.assertRaises(ValueError):
+                self.inspect(*reports)
+
     def test_review(self):
         other = dict(self.record, session='f'*64, task='0'*64)
         end = self.record['at']

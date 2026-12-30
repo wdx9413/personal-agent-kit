@@ -26,7 +26,70 @@ def diagnostics(data):
     return counts
 
 
+def learning_counts(data, bound):
+    keys = ('displayed', 'adopted', 'verified', 'feedback', 'settled', 'misleading')
+    require(isinstance(data, dict))
+    counts = {key: data.get(key) for key in keys}
+    require(all(type(v) is int and 0 <= v <= bound for v in counts.values()))
+    require(counts['verified'] <= counts['adopted'] and counts['feedback'] <= counts['adopted'])
+    require(counts['settled'] <= min(counts['verified'], counts['feedback']))
+    require(counts['misleading'] <= counts['feedback'])
+    require(counts['displayed'] or not counts['adopted'])
+    return counts
+
+
+def knowledge_counts(data):
+    keys = ('active', 'due', 'trials')
+    require(all(type(data.get(k)) is int and data[k] >= 0 for k in keys))
+    sync, different, recalled = (data[k] for k in ('sync', 'different', 'recalled'))
+    if sync == 'unknown':
+        require(different is None and recalled is None)
+    else:
+        require(type(different) is int and different >= 0)
+        require(type(recalled) is int and 0 <= recalled <= data['active'])
+        require(sync == ('different' if different else 'matched'))
+        require(different or recalled == data['active'])
+        require(re.fullmatch(r'(?:[a-f0-9]{40}|[a-f0-9]{64})', str(data.get('remoteHead'))))
+    return {k: data[k] for k in (*keys, 'sync', 'different', 'recalled')}
+
+
+def comparison_counts(plan, study):
+    # The Eval output is advisory. Bind every case to the original timed export.
+    require(plan and plan.get('advisory') is True and isinstance(plan.get('events'), dict))
+    require(plan['events'].get('truncatedLog') is False)
+    arms = ['native', 'fixed', 'reuse', 'simplify', 'guard']
+    require(study.get('strategies') == arms and study.get('scenarios') == ['negative', 'positive', 'holdout'])
+    require(study.get('automatic') is False and study.get('independentlyVerified') is False)
+    require(isinstance(plan['cases'], list) and isinstance(study['cases'], list))
+    require(len(plan['cases']) == len(study['cases']))
+    seen, trial, pause = set(), [], []
+    for original, row in zip(plan['cases'], study['cases']):
+        require(isinstance(original, dict) and isinstance(row, dict))
+        source = row.get('source')
+        require(isinstance(source, str) and re.fullmatch('[a-f0-9]{64}', source) and source not in seen)
+        require(original.get('source') == source and original.get('kind') == row.get('kind'))
+        require(row.get('kind') in ('success', 'regression', 'counterexample'))
+        seen.add(source)
+        observed = row.get('observed')
+        require(isinstance(observed, list) and len(observed) == 3)
+        require(all(type(n) is int and 0 <= n <= len(arms) for n in observed))
+        require(isinstance(row.get('trial'), list) and isinstance(row.get('pause'), list))
+        choices = row['trial'] + row['pause']
+        require(all(a in arms[2:] for a in choices) and len(set(choices)) == len(choices))
+        if row['trial']:
+            require(min(observed) >= 2 + len(row['trial']))
+            trial.append(source)
+        if row['pause']:
+            require(any(observed))
+            pause.append(source)
+    return {'sources': len(seen), 'trial': len(trial), 'pause': len(pause),
+            'example': next(iter(pause or trial), None), 'independentlyVerified': False}
+
+
 def summarize(folder, names, now):
+    end_ms = int(now.timestamp()*1000)
+    cutoff = end_ms - 7*86400000
+    brain = plan = study = comparison = None
     signals, practice, states = Counter(), Counter(), Counter()
     tasks, writers = defaultdict(list), defaultdict(set)
     window = None
@@ -41,7 +104,23 @@ def summarize(folder, names, now):
         require(path.is_file() and path.stat().st_size <= 1048576)
         data = json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=unique)
         require(isinstance(data, dict))
+        if data.get('format') == 'brain.review':
+            require(brain is None and type(data.get('at')) is int and 0 < data['at'] <= end_ms)
+            brain = data
+            continue
+        if 'cases' in data:
+            require('runs' not in data and 'goals' not in data)
+            if 'strategies' in data:
+                require(study is None)
+                study = data
+            else:
+                require(data.keys() == {'from', 'to', 'events', 'cases', 'advisory'})
+                require(plan is None and type(data.get('from')) is int and type(data.get('to')) is int)
+                require(0 < data['from'] < data['to'] <= end_ms)
+                plan = data
+            continue
         if data.get('format') == 'craft.quality':
+            require('runs' not in data and 'goals' not in data)
             start, end = data.get('from'), data.get('to')
             require(type(start) is int and type(end) is int and 0 < start < end <= now.timestamp()*1000)
             require(data.get('advisory') is True and isinstance(data.get('quality'), dict))
@@ -50,6 +129,8 @@ def summarize(folder, names, now):
             require(all(type(v) is int and v >= 0 for v in counts.values()))
             require(counts['total'] >= counts['bound'] >= counts['withRun'] >= max(counts['chains'], counts['multiPlugin']))
             require(all(end <= r['from'] or start >= r['to'] for r in traces))
+            if 'learning' in data['quality']:
+                counts['learning'] = learning_counts(data['quality']['learning'], counts['withRun'])
             if 'browser' in data['quality']:
                 browser = data['quality']['browser']
                 require(isinstance(browser, dict))
@@ -101,6 +182,14 @@ def summarize(folder, names, now):
             keys = [data.get(key) for key in ('repo','task','basis','session')] + data['files']
             require(all(isinstance(key, str) and re.fullmatch('[a-f0-9]{64}', key) for key in keys))
             tasks[data['task']].append(data)
+    if study is not None or plan is not None:
+        require(study is not None and plan is not None)
+        comparison = comparison_counts(plan, study)
+        if plan['from'] < cutoff:
+            expired, comparison = True, None
+    knowledge = knowledge_counts(brain) if brain else None
+    if brain and brain['at'] < cutoff:
+        expired, knowledge = True, None
     for rows in tasks.values():
         row = max(rows, key=lambda item: item['at'])
         current = [item for item in rows if 0 <= now.timestamp()*1000-item['at'] <= 7200000]
@@ -121,7 +210,10 @@ def summarize(folder, names, now):
     conflicts = sum(len(owners) > 1 for owners in writers.values())
     traces.sort(key=lambda row: row['to'])
     latest = traces[-1] if traces else {}
+    if latest and latest['from'] < cutoff:
+        expired, latest = True, {}
     issues = sum(latest.get(k, 0) for k in ('conflicts', 'malformed', 'unavailable'))
+    learning = latest.get('learning') if latest.get('withRun') else None
     change = Counter(practice_pairs.values())
     growth = {'improved': change[1], 'unchanged': change[0], 'regressed': change[-1]}
     actions = []
@@ -133,6 +225,10 @@ def summarize(folder, names, now):
     incomplete = quality.get('malformed', 0) + quality.get('missingTime', 0)
     actions.append((incomplete, '存在解析失败或缺少时间的记录，先核对会话统计范围。'))
     actions.append((issues, '先复核追踪冲突、损坏或不可读的记录，再比较效果。'))
+    if comparison:
+        actions.append((comparison['pause'], '暂停套用有风险的策略，按来源复核反例。'))
+    if learning:
+        actions.append((learning['misleading'], '复查误导性经验对应的来源和反例。'))
     browser = latest.get('browser', {})
     actions.append((browser.get('mismatch'), '核对页面目标与实际回读结果，复验不符的原场景。'))
     actions.append((browser.get('toolBlocked'), '先检查 ego-browser 连接，不从工具故障推断登录失效。'))
@@ -142,9 +238,19 @@ def summarize(folder, names, now):
     actions.append((practice['contradicted'], '对照原判断与反例，在下一次实践中复查。'))
     actions.append((signals['complexity'], '检查已有能力能否复用，避免重复设计。'))
     actions.append((signals['repeatedQuestions'], '核对重复提问前事实或授权是否改变。'))
+    if comparison:
+        actions.append((comparison['trial'], '按对照结果选择一条候选，在独立任务复验。'))
+    if learning:
+        actions.append((learning['adopted'] - learning['verified'], '回查已采用经验缺失的专项验证。'))
+        actions.append((learning['verified'] - learning['settled'], '核对验证回执与经验反馈是否一致。'))
+    if knowledge:
+        actions.append((knowledge['due'], '在正式库复查一条到期判断的依据。'))
+        actions.append((knowledge['trials'], '选一条待验证试验，补充反例和下次检验条件。'))
+        actions.append((knowledge['sync'] != 'matched', '只读核对正式库与远端分支的差异。'))
     action = next((label for count, label in actions if count), None)
     totals = {'window': window, 'sessionQuality': quality, 'expired': expired, 'unchecked': unchecked, 'followUp': dict(states)}
-    totals.update(traceHistory=traces, independentPractice=growth)
+    totals.update(traceHistory=traces, independentPractice=growth, learning=learning,
+                  knowledge=knowledge, comparison=comparison)
     return {**totals, 'conflicts': conflicts, 'signals': dict(signals), 'practice': dict(practice), 'next': action}
 
 

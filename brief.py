@@ -252,6 +252,22 @@ def render(data: dict) -> str:
     elif 'experiment' in data:
         if data.get('feedback', {}).get('next'):
             lines.append(data['feedback']['next'])
+        feedback_data = data.get('feedback', {})
+        learning = feedback_data.get('learning')
+        if learning:
+            lines.append(f"最近追踪窗口 · 召回 {learning['displayed']} 次 · 采用 {learning['adopted']} 条"
+                         f" · 验证 {learning['verified']} 条 · 验证命中反馈 {learning['settled']} 条")
+        elif feedback_data.get('traceHistory'):
+            lines.append('近期没有可关联执行轮次的经验统计，收益缺测。')
+        study = feedback_data.get('comparison')
+        if study and study['example']:
+            lines.append(f"对照建议 · 试用 {study['trial']} 项 · 暂停 {study['pause']} 项 · 回查 {study['example'][:12]}")
+        if learning or study:
+            lines.append('独立收益缺测，追踪和对照建议仅供复查。')
+        knowledge = feedback_data.get('knowledge')
+        if knowledge:
+            sync = '远端未知' if knowledge['different'] is None else f"远端差异 {knowledge['different']} 篇"
+            lines.append(f"正式库 · 到期 {knowledge['due']} 篇 · 待验证 {knowledge['trials']} 篇 · {sync}")
         if data.get('example'):
             ref = data['example']
             lines.append(f"回查 {ref['book']} / {ref['task']} · 事件 {ref['seq']}")
