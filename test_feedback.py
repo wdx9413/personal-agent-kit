@@ -70,6 +70,11 @@ class FeedbackTest(unittest.TestCase):
         self.assertIsNone(stale['next'])
         self.assertIsNone(self.inspect(dict(stats, quality=dict(counts, withRun=0, multiPlugin=0)))['learning'])
         self.assertIn('缺测', brief.render(brief.views(self.index, self.now)['retro']))
+        disputed = dict(learning, misleading=1)
+        self.inspect(dict(stats, quality=dict(counts, learning=disputed)))
+        self.assertIn('误导反馈 1 条', brief.render(brief.views(self.index, self.now)['retro']))
+        self.inspect(dict(stats, quality=dict(counts, learning=learning, conflicts=1)))
+        self.assertIn('记录不完整', brief.render(brief.views(self.index, self.now)['retro']))
         case = {'kind': 'counterexample', 'source': 'a'*64}
         cases = {'from':end-20, 'to':end, 'cases':[case], 'events':{'truncatedLog':False}, 'advisory':True}
         row = dict(case, trial=['reuse'], pause=[], observed=[5,5,5], note='private')

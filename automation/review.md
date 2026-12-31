@@ -1,5 +1,7 @@
 # 哪些步骤值得自动跑
 
+按目标看收益，按执行轮次查耗时与资源。一个目标可能跨工具和会话，重试要计入成本，不能算成新的成功。优先检查人工打断次数、重复修复、长尾耗时、未测比例和最终验收。把缓存读取、实际新增输入和输出分开，缺单价时只报用量。零步骤会话、工具报错和未评价任务均不能单独判定业务成败。缺少任何外部报告时仍按本地任务簿复盘。
+
 ## 今天先做什么
 
 让助手在本仓运行 `python -X utf8 brief.py today`。只临时查询时追加 `--db local/course.sqlite --db local/talk.sqlite`，每个文件一个不同的短名。需要机器可读结果加 `--json`。只看示例用 `--demo`，它与真实来源互斥。
@@ -96,7 +98,7 @@ refresh 同时生成 focus 和 retro，供本机查看。新字段不进入模�
 
 只在已有私有清单的 `@reports` 里登记需要的文件名。以下三项可以独立使用，报告留在清单所在目录。用 `python3 brief.py retro --json` 回读。
 
-- **经验验证**　在目标项目运行 `craft-usage timeline 24 quality`。最新窗口的 `feedback.learning` 区分召回、采用、验证和反馈。同一工作下的同一研发任务可跨轮次按采用编号去重。一条召回可能对应多次采用。验证命中只说明存在关联回执，不能证明节省了时间。
+- **经验验证**　在目标项目运行 `craft-usage timeline 24 quality`。最新窗口的 `feedback.learning` 区分召回、采用、验证和反馈。同一工作下的同一研发任务可跨轮次按采用编号去重。一条召回可能对应多次采用。验证命中只说明存在关联回执，不能证明节省了时间。同一采用可能既有命中又有误导反馈，先核对修订和反例。两项不能相减得出有效经验数。发现追踪冲突、损坏或缺失时只报观察值。
 - **对照复验**　用 `craft-usage timeline 24 cases` 保存脱敏来源清单。在 Craft Eval 中运行 `node src/delivery-study.ts improve cases.json observations.jsonl`，按实填写正例、反例和独立样本。把来源清单和比较结果一起登记，原始观测留在原项目。追踪不完整或来源不一致时停止比较。可从 `feedback.comparison.example` 回查来源摘要，核对证据后再决定是否试用或暂停。没有独立验收时收益仍然缺测。
 - **知识复查**　在 Personal Brain 中运行 `python3 -I notes.py review-report`。登记其输出即可核对到期、待验证和远端差异数量。回到原库运行 `python3 -I notes.py review-queue` 查看具体条目。候选经本人筛选、独立改写后才可进入草稿，公开、提交和推送分别确认。
 

@@ -255,8 +255,14 @@ def render(data: dict) -> str:
         feedback_data = data.get('feedback', {})
         learning = feedback_data.get('learning')
         if learning:
+            latest = feedback_data['traceHistory'][-1]
+            if any(latest[key] for key in ('conflicts', 'malformed', 'unavailable')):
+                lines.append('追踪记录不完整，以下仅为已关联的观察值。')
             lines.append(f"最近追踪窗口 · 召回 {learning['displayed']} 次 · 采用 {learning['adopted']} 条"
-                         f" · 验证 {learning['verified']} 条 · 验证命中反馈 {learning['settled']} 条")
+                         f" · 验证 {learning['verified']} 条 · 验证命中反馈 {learning['settled']} 条"
+                         f" · 误导反馈 {learning['misleading']} 条")
+            if learning['misleading']:
+                lines.append('同一次采用可能先命中、后出现反例。复查对应修订后再复用。')
         elif feedback_data.get('traceHistory'):
             lines.append('近期没有可关联执行轮次的经验统计，收益缺测。')
         study = feedback_data.get('comparison')
