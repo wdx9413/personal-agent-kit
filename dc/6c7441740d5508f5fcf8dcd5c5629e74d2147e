@@ -1,0 +1,21 @@
+brief.py
+  s_a9dab985d971eb::t_da67b9bbc2b1d3 258-260,263-265
+test_feedback.py
+  s_a9dab985d971eb::t_f2907f9ffe3448 73-77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.10",
+  "base_commit_sha": "dc6c7441740d5508f5fcf8dcd5c5629e74d2147e",
+  "prompts": {},
+  "sessions": {
+    "s_a9dab985d971eb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c85c-5b9b-72c1-b64a-86ac92404ab7",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "wdx9413 <33523012+wdx9413@users.noreply.github.com>"
+    }
+  }
+}
